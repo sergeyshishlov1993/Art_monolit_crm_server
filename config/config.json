@@ -1,0 +1,23 @@
+{
+  "development": {
+    "username": "root",
+    "password": "***REMOVED***",
+    "database": "ART-Monolit-CRM",
+    "host": "127.0.0.1",
+    "dialect": "mysql"
+  },
+  "test": {
+    "username": "root",
+    "password": "***REMOVED***",
+    "database": "test_database",
+    "host": "127.0.0.1",
+    "dialect": "mysql"
+  },
+  "production": {
+    "username": "root",
+    "password": "***REMOVED***",
+    "database": "production_database",
+    "host": "127.0.0.1",
+    "dialect": "mysql"
+  }
+}
