@@ -114,10 +114,18 @@ router.post("/create", upload.array("photos"), async (req, res) => {
       orderServices,
       rowsPhotos,
     } = req.body;
+
+    const sanitizedMaterials = orderMaterials.map(material => ({
+      ...material,
+      thickness: material.thickness === '' ? null : material.thickness,
+      length: material.length === '' ? null : material.length,
+      width: material.width === '' ? null : material.width,
+    }));
+
     const result = await createOrder(
       orderData,
       orderDeads,
-      orderMaterials,
+        sanitizedMaterials,
       orderWorks,
       orderServices,
       rowsPhotos
@@ -142,11 +150,19 @@ router.put("/update/:id", upload.array("photos"), async (req, res) => {
       orderServices,
       rowsPhotos,
     } = req.body;
+
+    const sanitizedMaterials = orderMaterials.map(material => ({
+      ...material,
+      thickness: material.thickness === '' ? null : material.thickness,
+      length: material.length === '' ? null : material.length,
+      width: material.width === '' ? null : material.width,
+    }));
+
     const result = await updateOrder(
       id,
       orderData,
       orderDeads,
-      orderMaterials,
+        sanitizedMaterials,
       orderWorks,
       orderServices,
       rowsPhotos

@@ -15,6 +15,10 @@ module.exports = (sequelize) => {
     name: Sequelize.STRING,
     price: Sequelize.STRING,
     quantity: Sequelize.FLOAT,
+    isCreatedMenedger: {
+      type: Sequelize.BOOLEAN,
+      defaultValue: false
+    },
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

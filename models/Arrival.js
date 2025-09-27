@@ -29,9 +29,5 @@ module.exports = (sequelize) => {
     },
   });
 
-  // Arrival.associate = (models) => {
-  //   Arrival.belongsTo(models.Warehouse, { foreignKey: "warehouseId" });
-  // };
-
   return Arrival;
 };
