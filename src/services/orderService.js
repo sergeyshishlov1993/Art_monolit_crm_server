@@ -108,7 +108,7 @@ async function getOrders(query) {
     const where = {};
     const limit = parseInt(per_page) || 10;
     const currentPage = Math.max(1, parseInt(page) || 1);
-    let offset = (currentPage - 1) * limit;
+    const offset = (currentPage - 1) * limit;
 
     if (startDate && endDate) {
       where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };

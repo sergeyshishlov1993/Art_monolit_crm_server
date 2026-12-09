@@ -27,7 +27,7 @@ async function handleCustomMaterial(material, transaction) {
     existingMaterial.quantity += newQuantity;
     await existingMaterial.save({ transaction });
     return existingMaterial;
-  } else {
+  } 
     return await Materials.create({
       id: material.id || require("crypto").randomUUID(),
       name: material.name,
@@ -40,7 +40,7 @@ async function handleCustomMaterial(material, transaction) {
       quantity: newQuantity,
       isCreateMenedger: true,
     }, { transaction });
-  }
+  
 }
 
 async function reverseCustomMaterial(orderMaterials, transaction) {

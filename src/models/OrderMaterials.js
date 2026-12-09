@@ -1,4 +1,4 @@
-const { Sequelize, BOOLEAN } = require("sequelize");
+const { Sequelize } = require("sequelize");
 
 module.exports = (sequelize) => {
   const OrderMaterials = sequelize.define("OrderMaterials", {

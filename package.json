@@ -8,7 +8,8 @@
     "dev": "nodemon src/index.js",
     "migrate": "npx sequelize db:migrate --config=src/config/config.js",
     "seed": "npx sequelize db:seed:all --config=src/config/config.js",
-    "undo": "npx sequelize db:migrate:undo:all --config=src/config/config.js"
+    "undo": "npx sequelize db:migrate:undo:all --config=src/config/config.js",
+    "lint": "eslint ."
   },
   "keywords": [],
   "author": "",
@@ -29,6 +30,8 @@
     "uuid": "^11.0.3"
   },
   "devDependencies": {
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "sequelize-cli": "^6.6.2"
   }
 }
