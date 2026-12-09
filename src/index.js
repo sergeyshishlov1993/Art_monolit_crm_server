@@ -48,10 +48,11 @@ app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(as
   res.json({ presignedUrl, fileUrl, fileKey });
 }));
 
-app.use((req, res) => res.status(404).json({ error: "Not found" }));
+app.use((req, res) => res.status(404).json({ message: "Не найдено" }));
+// Детали ошибки — только в лог, клиенту не отдаём.
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(500).json({ error: "Internal Server Error" });
+  res.status(500).json({ message: "Ошибка сервера" });
 });
 
 if (require.main === module) {

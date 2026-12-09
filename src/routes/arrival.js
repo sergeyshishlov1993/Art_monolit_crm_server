@@ -1,63 +1,28 @@
 const { Router } = require("express");
 const router = Router();
 
-const { models } = require("../models/index");
+const { sequelize, models } = require("../models/index");
 const { Arrival, Warehouse, Defective } = models;
 const { Op } = require("sequelize");
 const { v4: uuidv4 } = require('uuid');
+const { wrap } = require("../middleware/auth");
 
-router.get("/", async (req, res) => {
+router.get("/", wrap(async (req, res) => {
   const { search } = req.query;
-  try {
-    const where = {};
-    if (search) {
-      where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }];
-    }
-    const arrival = await Arrival.findAll({ where });
-    res.status(200).json({
-      message: "Успешно (Приход)",
-      arrival,
-    });
-  } catch (error) {
-    console.error("Ошибка при получении данных:", error);
-    res.status(500).json({ message: "Ошибка при получении данных" });
-  }
-});
+  const where = search ? { [Op.or]: [{ name: { [Op.like]: `%${search}%` } }] } : {};
+  const arrival = await Arrival.findAll({ where });
+  res.status(200).json({ message: "Успешно (Приход)", arrival });
+}));
 
-router.post("/create", async (req, res) => {
-  const { arrivalData } = req.body;
-  const transaction = await Arrival.sequelize.transaction();
-  try {
+router.post("/create", wrap(async (req, res) => {
+  const materials = await Arrival.create({ ...req.body.arrivalData, materialId: uuidv4() });
+  res.status(200).json({ message: "Успешно добавленно", materials });
+}));
 
-    const generatedMaterialId = uuidv4();
-
-    const dataToCreate = {
-      ...arrivalData,
-      materialId: generatedMaterialId
-    };
-
-    const materials = await Arrival.create(dataToCreate, { transaction });
-
-    await transaction.commit();
-    res.status(200).json({
-      message: "Успешно добавленно",
-      materials,
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при создании:", error);
-    res.status(500).json({ message: "Ошибка при создании" });
-  }
-});
-
-router.post("/transfer-to-warehouse", async (req, res) => {
-  const transaction = await Arrival.sequelize.transaction();
-  try {
+router.post("/transfer-to-warehouse", wrap(async (req, res) => {
+  const moved = await sequelize.transaction(async (transaction) => {
     const arrivals = await Arrival.findAll({ transaction, lock: transaction.LOCK.UPDATE });
-    if (!arrivals.length) {
-      await transaction.rollback();
-      return res.status(404).json({ message: "Нет данных для переноса" });
-    }
+    if (!arrivals.length) return false;
 
     for (const arrival of arrivals) {
       const { name, length, width, thickness, weight, priceM2, price } = arrival;
@@ -84,74 +49,30 @@ router.post("/transfer-to-warehouse", async (req, res) => {
 
     // Приход очищается в той же транзакции — повторный клик ничего не удвоит.
     await Arrival.destroy({ where: {}, transaction });
-    await transaction.commit();
+    return true;
+  });
 
-    res.status(200).json({ message: "Данные перенесены на склад, приход очищен" });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при переносе данных:", error);
-    res.status(500).json({ message: "Ошибка при переносе данных" });
-  }
-});
+  if (!moved) return res.status(404).json({ message: "Нет данных для переноса" });
+  res.status(200).json({ message: "Данные перенесены на склад, приход очищен" });
+}));
 
-router.put("/update/:id", async (req, res) => {
-  const { id } = req.params;
-  const { arrivalData } = req.body;
-  const transaction = await Arrival.sequelize.transaction();
-  try {
-    const arrival = await Arrival.findByPk(id);
-    if (!arrival) {
-      await transaction.rollback();
-      return res.status(404).json({ message: "Материал не найден" });
-    }
-    const updatedArrival = await arrival.update(arrivalData, { transaction });
-    await transaction.commit();
-    res.status(200).json({
-      message: "Материал успешно обновлён",
-      arrival: updatedArrival,
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при обновлении:", error);
-    res.status(500).json({ message: "Ошибка при обновлении" });
-  }
-});
+router.put("/update/:id", wrap(async (req, res) => {
+  const arrival = await Arrival.findByPk(req.params.id);
+  if (!arrival) return res.status(404).json({ message: "Материал не найден" });
+  await arrival.update(req.body.arrivalData);
+  res.status(200).json({ message: "Материал успешно обновлён", arrival });
+}));
 
-router.delete("/delete/:id", async (req, res) => {
-  const { id } = req.params;
-  const transaction = await Arrival.sequelize.transaction();
-  try {
-    const arrival = await Arrival.findByPk(id);
-    if (!arrival) {
-      await transaction.rollback();
-      return res.status(404).json({ message: "Материал не найден" });
-    }
-    await arrival.destroy({ transaction });
-    await transaction.commit();
-    res.status(200).json({ message: "Материал успешно удалён" });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при удалении:", error);
-    res.status(500).json({ message: "Ошибка при удалении" });
-  }
-});
+router.delete("/delete/:id", wrap(async (req, res) => {
+  const arrival = await Arrival.findByPk(req.params.id);
+  if (!arrival) return res.status(404).json({ message: "Материал не найден" });
+  await arrival.destroy();
+  res.status(200).json({ message: "Материал успешно удалён" });
+}));
 
-router.delete("/clear", async (req, res) => {
-  const transaction = await Arrival.sequelize.transaction();
-  try {
-    await Arrival.destroy({ where: {}, transaction });
-    await transaction.commit();
-    res.status(200).json({
-      message: "Таблица Arrival успешно очищена",
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при очистке таблицы:", error);
-    res.status(500).json({
-      message: "Ошибка при очистке таблицы",
-    });
-  }
-});
+router.delete("/clear", wrap(async (req, res) => {
+  await Arrival.destroy({ where: {} });
+  res.status(200).json({ message: "Таблица Arrival успешно очищена" });
+}));
 
 module.exports = router;
-

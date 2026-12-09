@@ -1,175 +1,56 @@
 const { Router } = require("express");
 const router = Router();
 
-const { models } = require("../models/index");
+const { sequelize, models } = require("../models/index");
 const { Materials, Arrival } = models;
 const { Op } = require("sequelize");
+const { wrap } = require("../middleware/auth");
 
-router.get("/", async (req, res) => {
+router.get("/", wrap(async (req, res) => {
   const { search } = req.query;
+  const where = search ? { [Op.or]: [{ name: { [Op.like]: `%${search}%` } }] } : {};
+  const materials = await Materials.findAll({ where });
+  res.status(200).json({ message: "Успешно (Заказ материалов)", materials });
+}));
 
-  try {
-    const where = {};
+router.post("/create", wrap(async (req, res) => {
+  const materials = await Materials.create(req.body.materialsData);
+  res.status(200).json({ message: "Успішно добавленно", materials });
+}));
 
-    if (search) {
-      where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }];
-    }
+router.post("/transfer-to-arrival", wrap(async (req, res) => {
+  const materials = await Materials.findAll();
+  if (!materials.length) return res.status(404).json({ message: "Нет данных для переноса" });
 
-    const materials = await Materials.findAll({ where });
-    res.status(200).json({
-      message: "Успешно (Заказ материалов)",
-      materials,
-    });
-  } catch (error) {
-    console.error("Ошибка при обновлении данных:", error);
-    res.status(500).json({ message: "Ошибка при обновлении данных" });
-  }
-});
-
-router.post("/create", async (req, res) => {
-  const { materialsData } = req.body;
-
-  const transaction = await Materials.sequelize.transaction();
-
-  try {
-    const materials = await Materials.create(materialsData, { transaction });
-
-    await transaction.commit();
-
-    res.status(200).json({
-      message: "Успішно добавленно",
-      materials,
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при создание:", error);
-    res.status(500).json({ message: "Ошибка при создание" });
-  }
-});
-
-router.post("/transfer-to-arrival", async (req, res) => {
-  const transaction = await Materials.sequelize.transaction();
-
-  try {
-    const materials = await Materials.findAll();
-
-    if (materials.length === 0) {
-      return res.status(404).json({ message: "Нет данных для переноса" });
-    }
-
+  await sequelize.transaction(async (transaction) => {
     for (const material of materials) {
-      const arrivalData = {
-        materialId: material.id,
-        name: material.name,
-        length: material.length,
-        width: material.width,
-        thickness: material.thickness,
-        weight: material.weight,
-        priceM2: material.priceM2,
-        price: material.price,
-        quantity: material.quantity,
-        defective: 0,
-        createdAt: material.createdAt,
-        updatedAt: material.updatedAt,
-      };
+      const { id, name, length, width, thickness, weight, priceM2, price, quantity, createdAt, updatedAt } = material;
+      const arrivalData = { materialId: id, name, length, width, thickness, weight, priceM2, price, quantity, defective: 0, createdAt, updatedAt };
 
-      const [arrival, created] = await Arrival.findOrCreate({
-        where: { materialId: material.id },
-        defaults: arrivalData,
-        transaction,
-      });
-
-      if (!created) {
-        await arrival.update(arrivalData, { transaction });
-      }
+      const [arrival, created] = await Arrival.findOrCreate({ where: { materialId: id }, defaults: arrivalData, transaction });
+      if (!created) await arrival.update(arrivalData, { transaction });
     }
+  });
+  res.status(200).json({ message: "Данные успешно перенесены или обновлены в Arrival" });
+}));
 
-    await transaction.commit();
+router.put("/update/:id", wrap(async (req, res) => {
+  const material = await Materials.findByPk(req.params.id);
+  if (!material) return res.status(404).json({ message: "Материал не найден" });
+  await material.update(req.body.materialsData);
+  res.status(200).json({ message: "Материал успешно обновлён", material });
+}));
 
-    res.status(200).json({
-      message: "Данные успешно перенесены или обновлены в Arrival",
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при переносе данных:", error);
-    res.status(500).json({ message: "Ошибка при переносе данных" });
-  }
-});
+router.delete("/delete/:id", wrap(async (req, res) => {
+  const material = await Materials.findByPk(req.params.id);
+  if (!material) return res.status(404).json({ message: "Материал не найден" });
+  await material.destroy();
+  res.status(200).json({ message: "Материал успешно удалён" });
+}));
 
-router.put("/update/:id", async (req, res) => {
-  const { id } = req.params;
-  const { materialsData } = req.body;
-
-  const transaction = await Materials.sequelize.transaction();
-
-  try {
-    const material = await Materials.findByPk(id);
-
-    if (!material) {
-      await transaction.rollback();
-      return res.status(404).json({ message: "Материал не найден" });
-    }
-
-    const updatedMaterial = await material.update(materialsData, {
-      transaction,
-    });
-
-    await transaction.commit();
-
-    res.status(200).json({
-      message: "Материал успешно обновлён",
-      material: updatedMaterial,
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при обновлении:", error);
-    res.status(500).json({ message: "Ошибка при обновлении" });
-  }
-});
-
-router.delete("/delete/:id", async (req, res) => {
-  const { id } = req.params;
-
-  const transaction = await Materials.sequelize.transaction();
-
-  try {
-    const material = await Materials.findByPk(id);
-
-    if (!material) {
-      await transaction.rollback();
-      return res.status(404).json({ message: "Материал не найден" });
-    }
-
-    await material.destroy({ transaction });
-
-    await transaction.commit();
-
-    res.status(200).json({ message: "Материал успешно удалён" });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при удалении:", error);
-    res.status(500).json({ message: "Ошибка при удалении" });
-  }
-});
-
-router.delete("/clear", async (req, res) => {
-  const transaction = await Materials.sequelize.transaction();
-
-  try {
-    await Materials.destroy({ where: {}, transaction });
-
-    await transaction.commit();
-
-    res.status(200).json({
-      message: "Таблица Materials успешно очищена",
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("Ошибка при очистке таблицы:", error);
-    res.status(500).json({
-      message: "Ошибка при очистке таблицы",
-    });
-  }
-});
+router.delete("/clear", wrap(async (req, res) => {
+  await Materials.destroy({ where: {} });
+  res.status(200).json({ message: "Таблица Materials успешно очищена" });
+}));
 
 module.exports = router;

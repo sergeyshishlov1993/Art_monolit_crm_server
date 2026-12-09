@@ -1,23 +1,22 @@
 const { Router } = require("express");
 const router = Router();
 
-const { models } = require("../models/index");
+const { sequelize, models } = require("../models/index");
 const { Warehouse } = models;
 const { setDefective } = require("../services/defectiveService");
 const { Op } = require("sequelize");
+const { wrap } = require("../middleware/auth");
 
-router.get("/", async (req, res) => {
+router.get("/", wrap(async (req, res) => {
   const { search } = req.query;
+  const where = {};
 
-  try {
-    const where = {};
-
-    if (search) {
-      const searchTerms = search
-        .split(" ")
-        .filter((term) => term.trim() !== "");
-
-      where[Op.and] = searchTerms.map((term) => ({
+  // Каждое слово поиска должно найтись хотя бы в одном из полей.
+  if (search) {
+    where[Op.and] = search
+      .split(" ")
+      .filter((term) => term.trim() !== "")
+      .map((term) => ({
         [Op.or]: [
           { name: { [Op.like]: `%${term}%` } },
           { length: { [Op.like]: `%${term}%` } },
@@ -25,109 +24,35 @@ router.get("/", async (req, res) => {
           { thickness: { [Op.like]: `%${term}%` } },
         ],
       }));
-    }
-
-    const warehouse = await Warehouse.findAll({ where });
-    res.status(200).json({
-      message: "Успешно (Склад)",
-      warehouse,
-    });
-  } catch (error) {
-    console.error("Ошибка при обновлении данных:", error);
-    res.status(500).json({ message: "Ошибка при обновлении данных" });
   }
-});
 
-router.post("/create", async (req, res) => {
-  const transaction = await Warehouse.sequelize.transaction();
+  const warehouse = await Warehouse.findAll({ where });
+  res.status(200).json({ message: "Успешно (Склад)", warehouse });
+}));
 
-  try {
-    const { item } = req.body;
-    const newItem = await Warehouse.create(item, { transaction });
+router.post("/create", wrap(async (req, res) => {
+  const item = await Warehouse.create(req.body.item);
+  res.status(201).json({ message: "Товар успешно создан!", item });
+}));
 
-    await transaction.commit();
+router.put("/update/:id", wrap(async (req, res) => {
+  const item = await Warehouse.findByPk(req.params.id);
+  if (!item) return res.status(404).json({ message: "Товар не найден" });
 
-    res.status(201).json({
-      message: "Товар успешно создан!",
-      item: newItem,
-    });
-  } catch (error) {
-    await transaction.rollback();
+  const { defective, ...fields } = req.body.item;
+  await sequelize.transaction(async (transaction) => {
+    await item.update(fields, { transaction });
+    if (defective !== undefined) await setDefective(item, Number(defective) || 0, transaction);
+  });
 
-    console.error("Ошибка при создании товара:", error);
-    res.status(500).json({
-      message: "Ошибка при создании товара",
-      error: error.message,
-    });
-  }
-});
+  res.status(200).json({ message: "Товар успешно обновлён!", item });
+}));
 
-router.put("/update/:id", async (req, res) => {
-  const transaction = await Warehouse.sequelize.transaction();
-
-  try {
-    const { id } = req.params;
-    const { item } = req.body;
-
-    const existingItem = await Warehouse.findByPk(id, { transaction });
-
-    if (!existingItem) {
-      console.log("❌ Товар не найден!");
-      await transaction.rollback();
-      return res.status(404).json({ message: "Товар не найден" });
-    }
-
-    const { defective, ...fields } = item;
-    await existingItem.update(fields, { transaction });
-    if (defective !== undefined) await setDefective(existingItem, Number(defective) || 0, transaction);
-
-    await transaction.commit();
-
-    res.status(200).json({
-      message: "Товар успешно обновлён!",
-      item: existingItem,
-    });
-  } catch (error) {
-    await transaction.rollback();
-    console.error("❌ Ошибка при обновлении товара:", error);
-    res.status(500).json({
-      message: "Ошибка при обновлении товара",
-      error: error.message,
-    });
-  }
-});
-
-router.delete("/delete/:id", async (req, res) => {
-  const transaction = await Warehouse.sequelize.transaction();
-
-  try {
-    const { id } = req.params;
-
-    const existingItem = await Warehouse.findByPk(id);
-
-    if (!existingItem) {
-      await transaction.rollback();
-      return res.status(404).json({
-        message: "Товар не найден",
-      });
-    }
-
-    await existingItem.destroy({ transaction });
-
-    await transaction.commit();
-
-    res.status(200).json({
-      message: "Товар успешно удалён!",
-    });
-  } catch (error) {
-    await transaction.rollback();
-
-    console.error("Ошибка при удалении товара:", error);
-    res.status(500).json({
-      message: "Ошибка при удалении товара",
-      error: error.message,
-    });
-  }
-});
+router.delete("/delete/:id", wrap(async (req, res) => {
+  const item = await Warehouse.findByPk(req.params.id);
+  if (!item) return res.status(404).json({ message: "Товар не найден" });
+  await item.destroy();
+  res.status(200).json({ message: "Товар успешно удалён!" });
+}));
 
 module.exports = router;
