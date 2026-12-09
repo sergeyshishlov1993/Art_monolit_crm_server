@@ -15,61 +15,6 @@ const { updateOrderStatus } = require("../services/statusService");
 
 const router = Router();
 
-const {
-  botStatus,
-  botOrders,
-  botWarehouse,
-  statusChatIds,
-  orderChatIds,
-  warehouseChatIds,
-} = require("../middleware/bots");
-
-botStatus.onText(/\/start/, (msg) => {
-  const chatId = msg.chat.id;
-  statusChatIds.add(chatId);
-  botStatus.sendMessage(
-    chatId,
-    "👋 Добро пожаловать! Вы будете получать уведомления о статусах заказов."
-  );
-});
-
-botOrders.onText(/\/start/, (msg) => {
-  const chatId = msg.chat.id;
-  orderChatIds.add(chatId);
-  botOrders.sendMessage(
-    chatId,
-    "👋 Добро пожаловать! Вы будете получать уведомления о новых заказах."
-  );
-});
-
-botWarehouse.onText(/\/start/, (msg) => {
-  const chatId = msg.chat.id;
-
-  if (!warehouseChatIds.has(chatId)) {
-    warehouseChatIds.add(chatId);
-
-    const welcomeMessage =
-      "👋 Добро пожаловать! Вы будете получать уведомления об остатках на складе.";
-
-    botWarehouse.sendMessage(chatId, welcomeMessage, {
-      reply_markup: {
-        remove_keyboard: true,
-        inline_keyboard: [],
-      },
-    });
-  } else {
-    botWarehouse.sendMessage(
-      chatId,
-      "Вы уже зарегистрированы для уведомлений.",
-      {
-        reply_markup: {
-          remove_keyboard: true,
-        },
-      }
-    );
-  }
-});
-
 router.get("/", async (req, res) => {
   try {
     const orders = await getOrders(req.query);

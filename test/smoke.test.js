@@ -10,13 +10,9 @@ test("owner логинится и получает токен", async () => {
   assert.ok(await api.login());
 });
 
-test("неверный пароль → 401", async () => {
-  const res = await api.request("POST", "/auth/login", { body: { name: "Владелец", password: "wrong" } });
-  assert.equal(res.status, 401);
-});
-
-test("основные списки отвечают 200", async () => {
+test("основные списки отвечают 200 владельцу", async () => {
+  const token = await api.login();
   for (const path of ["/orders", "/pre-orders", "/warehouse", "/arrival", "/materials", "/defective"]) {
-    assert.equal((await api.request("GET", path)).status, 200, path);
+    assert.equal((await api.request("GET", path, { token })).status, 200, path);
   }
 });

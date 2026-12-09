@@ -43,6 +43,9 @@ module.exports = (sequelize) => {
       allowNull: false,
       defaultValue: Sequelize.NOW,
     },
+  }, {
+    // Хеш пароля никогда не уходит в ответы; для логина — User.unscoped().
+    defaultScope: { attributes: { exclude: ["password"] } },
   });
 
   // Метод для проверки пароля

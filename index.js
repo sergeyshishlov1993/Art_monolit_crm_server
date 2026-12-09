@@ -1,69 +1,57 @@
 const express = require("express");
-const app = express();
 const cors = require("cors");
-
+const path = require("path");
+const { randomUUID } = require("crypto");
 require("dotenv").config();
 
-
 const s3 = require("./s3Config");
+const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
 
-const arrival = require("./router/arrival");
-const defective = require("./router/defective");
-const materials = require("./router/materials");
-const orders = require("./router/orderRoutes");
+const app = express();
 
-const ownerRoutes = require("./router/owner");
-const permissionRoutes = require("./router/permissions");
-const preOrders = require("./router/preOrdersCalc");
-const authRoutes = require("./router/auth");
-const roleRoutes = require("./router/roles");
-const userRoutes = require("./router/users");
-const warehouse = require("./router/warehouse");
-
-app.use(cors());
+// CORS_ORIGIN — список доменов фронта через запятую; не задан → открыт для всех (как было).
+app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? "*" }));
 app.use(express.json({ limit: "100mb" }));
 app.use(express.urlencoded({ limit: "100mb", extended: true }));
-app.use("/auth", authRoutes);
-app.use("/arrival", arrival);
-app.use("/defective", defective);
-app.use("/materials", materials);
-app.use("/orders", orders);
-app.use("/owner", ownerRoutes);
-app.use("/pre-orders", preOrders);
-app.use("/user", userRoutes);
-app.use("/roles", roleRoutes);
-app.use("/permissions", permissionRoutes);
-app.use("/warehouse", warehouse);
 
-app.get("/", (req, res) => {
-  res.send("Привет, мир!");
-});
+// Права по методу: чтение и запись могут требовать разные ключи.
+const perm = (read, write = read) => (req, res, next) => can(...(req.method === "GET" ? read : write))(req, res, next);
 
-app.post("/api/s3-presigned-url", async (req, res) => {
-  try {
-    const { fileName } = req.body;
+app.get("/", (req, res) => res.send("Привет, мир!"));
+app.get("/health", (req, res) => res.json({ status: "ok" }));
 
-    if (!fileName) {
-      return res.status(400).json({ error: "fileName обязателен" });
-    }
+app.use("/auth", require("./router/auth"));
+app.use("/arrival", authenticate, can("arrival"), require("./router/arrival"));
+app.use("/defective", authenticate, can("defective"), require("./router/defective"));
+app.use("/materials", authenticate, can("materials"), require("./router/materials"));
+app.use("/orders", authenticate, perm(["orders", "can_write_orders"], ["can_write_orders"]), require("./router/orderRoutes"));
+// Список магазинов нужен страницам заказов и просчётов; остальное в /owner — только владельцу.
+app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req.path === "/stores" ? next() : ownerOnly(req, res, next)), require("./router/owner"));
+// Перевод просчёта в заказ делает тот, кто пишет заказы.
+app.use("/pre-orders", authenticate, (req, res, next) =>
+  can("calculation", ...(req.method === "GET" || req.path.startsWith("/update-preorder-status") ? ["can_write_orders"] : []))(req, res, next),
+  require("./router/preOrdersCalc"));
+// Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
+app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./router/warehouse"));
 
-    const fileKey = `uploads/${fileName}`;
+app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(async (req, res) => {
+  const { fileName } = req.body;
+  if (!fileName) return res.status(400).json({ error: "fileName обязателен" });
 
-    const params = {
-      Bucket: process.env.S3_BUCKET_NAME,
-      Key: fileKey,
-      Expires: 300,
-    };
+  const fileKey = `uploads/${randomUUID()}${path.extname(fileName).toLowerCase()}`;
+  const presignedUrl = await s3.getSignedUrlPromise("putObject", {
+    Bucket: process.env.S3_BUCKET_NAME,
+    Key: fileKey,
+    Expires: 300,
+  });
+  const fileUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/${fileKey}`;
+  res.json({ presignedUrl, fileUrl, fileKey });
+}));
 
-    const presignedUrl = await s3.getSignedUrlPromise("putObject", params);
-
-    const fileUrl = `https://${process.env.S3_BUCKET_NAME}.s3.eu-north-1.amazonaws.com/${fileKey}`;
-
-    res.json({ presignedUrl, fileUrl, fileKey });
-  } catch (error) {
-    console.error("Ошибка генерации pre-signed URL:", error);
-    res.status(500).json({ error: "Не удалось сгенерировать pre-signed URL" });
-  }
+app.use((req, res) => res.status(404).json({ error: "Not found" }));
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: "Internal Server Error" });
 });
 
 if (require.main === module) {

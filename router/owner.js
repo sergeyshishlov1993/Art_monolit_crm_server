@@ -19,7 +19,6 @@ router.get("/users", async (req, res) => {
     const formattedUsers = users.map((user) => ({
       id: user.id,
       name: user.name,
-      password: user.password,
       address: user.address,
       createdAt: user.createdAt,
       roles: user.Roles.map((role) => ({
@@ -69,7 +68,8 @@ router.post("/create-user", async (req, res) => {
 
     await transaction.commit();
 
-    res.status(201).json({ message: "User created successfully", user });
+    const { password: _, ...safeUser } = user.toJSON();
+    res.status(201).json({ message: "User created successfully", user: safeUser });
   } catch (error) {
     console.error("Error creating user:", error);
 
@@ -94,11 +94,7 @@ router.put("/update-user/:id", async (req, res) => {
     if (name) user.name = name;
     if (address) user.address = address;
 
-    if (password) {
-      if (!password.startsWith("$2b$") && !password.startsWith("$2a$")) {
-        user.password = await bcrypt.hash(password, 10);
-      }
-    }
+    if (password) user.password = await bcrypt.hash(password, 10);
 
     await user.save({ transaction });
 
@@ -115,7 +111,8 @@ router.put("/update-user/:id", async (req, res) => {
 
     await transaction.commit();
 
-    res.status(200).json({ message: "User updated successfully", user });
+    const { password: _, ...safeUser } = user.toJSON();
+    res.status(200).json({ message: "User updated successfully", user: safeUser });
   } catch (error) {
     console.error("Error updating user:", error);
 
@@ -347,6 +344,10 @@ router.delete("/delete-store/:id", async (req, res) => {
 
   try {
     const store = await Stores.findByPk(id, { transaction });
+    if (!store) {
+      await transaction.rollback();
+      return res.status(404).json({ error: "Store not found" });
+    }
 
     await store.destroy({ transaction });
 
