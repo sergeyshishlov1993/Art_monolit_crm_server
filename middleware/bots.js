@@ -2,7 +2,8 @@ const TelegramBot = require("node-telegram-bot-api");
 require("dotenv").config();
 
 // Без токена бот не опрашивает Telegram (локально/в тестах не перехватываем прод-бота).
-const createBot = (token) => {
+const createBot = (envToken) => {
+  const token = process.env.NODE_ENV === "test" ? "" : envToken;
   const bot = new TelegramBot(token || "disabled", { polling: !!token });
   bot.on("polling_error", (error) => console.error("Telegram polling error:", error.message));
   return bot;

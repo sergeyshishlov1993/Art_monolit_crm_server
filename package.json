@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "export NODE_ENV=test DB_DATABASE=crm_test && npm run undo && npm run migrate && npm run seed && node --test --test-concurrency=1",
     "start": "node index.js",
     "dev": "nodemon index.js",
     "migrate": "npx sequelize db:migrate --config=config/config.js",

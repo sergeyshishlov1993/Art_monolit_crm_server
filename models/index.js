@@ -65,7 +65,8 @@ Object.values(models).forEach((model) => {
   }
 });
 
-sequelize
+// ponytail: sync alter остаётся для прода до baseline-миграции (PLAN 0.4); тесты идут только на миграциях.
+if (process.env.NODE_ENV !== "test") sequelize
   .sync({ alter: true })
   .then(() => console.log("Database synced successfully"))
   .catch((err) => console.error("Database sync failed:", err));

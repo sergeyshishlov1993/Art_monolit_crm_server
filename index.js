@@ -66,7 +66,9 @@ app.post("/api/s3-presigned-url", async (req, res) => {
   }
 });
 
-const appPort = process.env.APP_PORT || 8000;
-app.listen(appPort, () => {
-  console.log(`Приложение запущено на http://localhost:${appPort}`);
-});
+if (require.main === module) {
+  const appPort = process.env.APP_PORT || 8000;
+  app.listen(appPort, () => console.log(`Приложение запущено на http://localhost:${appPort}`));
+}
+
+module.exports = app;
