@@ -93,3 +93,14 @@ test("presigned URL только с авторизацией и правом з�
 test("неизвестный роут → 404 JSON", async () => {
   assert.equal((await api.request("GET", "/nope", { token: owner })).status, 404);
 });
+
+test("удалённый пользователь с живым токеном → 401", async () => {
+  const users = await api.request("GET", "/owner/users", { token: owner });
+  const role = (await api.request("GET", "/owner/roles", { token: owner })).body.find((r) => r.name === "Просмотр заказов");
+  await api.request("POST", "/owner/create-user", { token: owner, body: { name: "temp", password: "temp-pass", roleId: role.id } });
+  const temp = await api.login("temp", "temp-pass");
+  const id = (await api.request("GET", "/owner/users", { token: owner })).body.find((u) => u.name === "temp").id;
+  await api.request("DELETE", `/owner/delete-user/${id}`, { token: owner });
+  assert.ok(users.status === 200);
+  assert.equal((await api.request("GET", "/orders", { token: temp })).status, 401);
+});

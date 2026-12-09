@@ -16,11 +16,13 @@ const loadUser = (id) =>
 
 const can = (...keys) => (req, res, next) =>
   loadUser(req.user.id)
-    .then((user) =>
-      user?.isOwner || user?.Roles.some((role) => role.Permissions.some((p) => keys.includes(p.key)))
+    .then((user) => {
+      // Пользователя удалили, а токен ещё жив → 401, фронт разлогинит.
+      if (!user) return res.status(401).json({ error: "Unauthorized" });
+      user.isOwner || user.Roles.some((role) => role.Permissions.some((p) => keys.includes(p.key)))
         ? next()
-        : res.status(403).json({ error: "Forbidden" })
-    )
+        : res.status(403).json({ error: "Forbidden" });
+    })
     .catch(next);
 
 // Async-роут: ошибка уходит в общий обработчик 500, а не роняет процесс.
