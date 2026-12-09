@@ -20,19 +20,19 @@ const perm = (read, write = read) => (req, res, next) => can(...(req.method === 
 app.get("/", (req, res) => res.send("Привет, мир!"));
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
-app.use("/auth", require("./router/auth"));
-app.use("/arrival", authenticate, can("arrival"), require("./router/arrival"));
-app.use("/defective", authenticate, can("defective"), require("./router/defective"));
-app.use("/materials", authenticate, can("materials"), require("./router/materials"));
-app.use("/orders", authenticate, perm(["orders", "can_write_orders"], ["can_write_orders"]), require("./router/orderRoutes"));
+app.use("/auth", require("./routes/auth"));
+app.use("/arrival", authenticate, can("arrival"), require("./routes/arrival"));
+app.use("/defective", authenticate, can("defective"), require("./routes/defective"));
+app.use("/materials", authenticate, can("materials"), require("./routes/materials"));
+app.use("/orders", authenticate, perm(["orders", "can_write_orders"], ["can_write_orders"]), require("./routes/orderRoutes"));
 // Список магазинов нужен страницам заказов и просчётов; остальное в /owner — только владельцу.
-app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req.path === "/stores" ? next() : ownerOnly(req, res, next)), require("./router/owner"));
+app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req.path === "/stores" ? next() : ownerOnly(req, res, next)), require("./routes/owner"));
 // Перевод просчёта в заказ делает тот, кто пишет заказы.
 app.use("/pre-orders", authenticate, (req, res, next) =>
   can("calculation", ...(req.method === "GET" || req.path.startsWith("/update-preorder-status") ? ["can_write_orders"] : []))(req, res, next),
-  require("./router/preOrdersCalc"));
+  require("./routes/preOrdersCalc"));
 // Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
-app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./router/warehouse"));
+app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./routes/warehouse"));
 
 app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(async (req, res) => {
   const { fileName } = req.body;

@@ -1,7 +1,7 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { startServer } = require("./helpers");
-const { models } = require("../models");
+const { models } = require("../src/models");
 
 let api, token;
 const stone = { name: "Мрамор тест", length: "80", width: "40", thickness: "5", price: "500" };

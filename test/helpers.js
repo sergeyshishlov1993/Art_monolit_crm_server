@@ -1,5 +1,5 @@
-const app = require("../index");
-const { sequelize } = require("../models");
+const app = require("../src");
+const { sequelize } = require("../src/models");
 
 // Поднимает app на случайном порту, отдаёт base URL и функции запроса/логина.
 async function startServer() {
