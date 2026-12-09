@@ -11,7 +11,9 @@ const {
   getOrdersWithTotal,
 } = require("../services/orderService");
 const { updateOrder } = require("../services/updateOrder");
-const { updateOrderStatus } = require("../services/statusService");
+const { updateOrderStatus, isValidStatuses } = require("../services/statusService");
+const { deleteFileFromS3 } = require("../services/photoService");
+const { models } = require("../models");
 
 const router = Router();
 
@@ -127,10 +129,8 @@ router.put("/update/:id", upload.array("photos"), async (req, res) => {
 router.put("/change-status-order", async (req, res) => {
   try {
     const { orderId, statuses, name } = req.body;
-    if (!orderId || !Array.isArray(statuses)) {
-      return res
-        .status(400)
-        .json({ message: "orderId и statuses (массив) обязательны" });
+    if (!orderId || !isValidStatuses(statuses)) {
+      return res.status(400).json({ message: "orderId и statuses (массив известных статусов) обязательны" });
     }
     const newStatus = await updateOrderStatus(orderId, statuses, name);
 
@@ -138,6 +138,21 @@ router.put("/change-status-order", async (req, res) => {
   } catch (error) {
     console.error("Ошибка при смене статуса заказа:", error);
     res.status(500).json({ message: "Ошибка при смене статуса заказа" });
+  }
+});
+
+// Удаляет только несохранённую загрузку (фото убрали до сохранения заказа); сохранённые удаляет сохранение заказа.
+router.delete("/delete-from-s3", async (req, res, next) => {
+  try {
+    const { fileKey } = req.query;
+    const isUpload = /^uploads\/[\w.-]+$/.test(fileKey ?? "");
+    if (!isUpload || (await models.OrderPhotoLinks.count({ where: { fileKey } }))) {
+      return res.status(400).json({ message: "Нельзя удалить этот файл" });
+    }
+    await deleteFileFromS3(fileKey);
+    res.json({ message: "Файл удалён" });
+  } catch (error) {
+    next(error);
   }
 });
 

@@ -5,6 +5,7 @@ const { models } = require("../models/index");
 const { PreOrders, PreOrderMaterials, PreOrderServices, PreOrderWorks } =
   models;
 const { Op } = require("sequelize");
+const { kyivDayRange } = require("../utils/kyivDate");
 async function handlePreOrderItems(items, parentId, transaction, Model) {
   if (items && items.length > 0) {
     for (const item of items) {
@@ -37,21 +38,17 @@ router.get("/", async (req, res) => {
     const where = {};
     const limit = parseInt(per_page) || 10;
     const currentPage = Math.max(1, parseInt(page) || 1);
-    let offset = (currentPage - 1) * limit;
+    const offset = (currentPage - 1) * limit;
 
     if (startDate && endDate) {
-      const start = new Date(`${startDate}T00:00:00.000Z`);
-      const end = new Date(`${endDate}T23:59:59.999Z`);
-
-      if (!isNaN(start) && !isNaN(end)) {
-        where.createdAt = { [Op.between]: [start, end] };
-      }
+      where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
     } else if (startDate || endDate) {
       console.warn("⚠️ Указана только одна дата! Пропускаем фильтр.");
       return res.status(400).json({ message: "Необходимо указать обе даты" });
     }
 
     if (status) {
+      if (!["isDraft", "isPublic"].includes(status)) return res.status(400).json({ message: "Неизвестный статус" });
       where[status] = true;
     }
 
@@ -81,7 +78,6 @@ router.get("/", async (req, res) => {
     }
 
     const totalPages = Math.ceil(totalOrders / limit);
-    offset = Math.min(offset, Math.max(0, totalOrders - limit));
 
     const orders = await PreOrders.findAll({
       where,

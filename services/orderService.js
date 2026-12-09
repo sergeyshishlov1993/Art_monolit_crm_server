@@ -24,6 +24,7 @@ const { sendOrderUpdateMessage } = require("./notificationService");
 const { handleOrderPhotos, deleteFileFromS3 } = require("./photoService");
 const { selectStatus } = require("./statusService");
 const { Op } = require("sequelize");
+const { kyivDayRange } = require("../utils/kyivDate");
 
 async function createOrder(
   orderData,
@@ -35,25 +36,19 @@ async function createOrder(
 ) {
   const transaction = await Orders.sequelize.transaction();
   try {
-    const lastOrder = await Orders.findOne({
-      where: { storeAddress: orderData.storeAddress },
-      order: [["createdAt", "DESC"]],
-      lock: transaction.LOCK.UPDATE,
+    const prefix = orderData.storeAddress ? orderData.storeAddress.slice(0, 2).toLowerCase() : "xx";
+    // Атомарный счётчик на префикс: параллельные заказы ждут блокировку строки и получают разные номера.
+    await Orders.sequelize.query(
+      "INSERT INTO OrderCounters (prefix, last) VALUES (?, 1) ON DUPLICATE KEY UPDATE last = last + 1",
+      { replacements: [prefix], transaction }
+    );
+    const [[{ last }]] = await Orders.sequelize.query("SELECT last FROM OrderCounters WHERE prefix = ?", {
+      replacements: [prefix],
       transaction,
     });
+    const { id, createdAt, updatedAt, ...fields } = orderData;
 
-    let lastNumber = 0;
-    if (lastOrder && lastOrder.order_number) {
-      const match = lastOrder.order_number.match(/\d+$/);
-      lastNumber = match ? parseInt(match[0], 10) : 0;
-    }
-
-    const storePrefix = orderData.storeAddress
-      ? orderData.storeAddress.slice(0, 2).toLowerCase()
-      : "xx";
-    orderData.order_number = `${storePrefix}-${lastNumber + 1}`;
-
-    const order = await Orders.create(orderData, { transaction });
+    const order = await Orders.create({ ...fields, order_number: `${prefix}-${last}` }, { transaction });
     await OrderStatuses.create(
       { parentId: order.id, new: true },
       { transaction }
@@ -116,9 +111,7 @@ async function getOrders(query) {
     let offset = (currentPage - 1) * limit;
 
     if (startDate && endDate) {
-      const start = new Date(`${startDate}T00:00:00.000Z`);
-      const end = new Date(`${endDate}T23:59:59.999Z`);
-      where.createdAt = { [Op.between]: [start, end] };
+      where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
     }
     if (status && status !== "all") where.status = status;
     if (source && source !== "all") where.source = source;
@@ -169,9 +162,7 @@ async function getOrdersWithTotal(query) {
     const { startDate, endDate, storeAddress, source } = query;
     const where = {};
     if (startDate && endDate) {
-      const start = new Date(`${startDate}T00:00:00.000Z`);
-      const end = new Date(`${endDate}T23:59:59.999Z`);
-      where.createdAt = { [Op.between]: [start, end] };
+      where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
     }
     if (storeAddress && storeAddress !== "Все магазины") where.storeAddress = storeAddress;
     if (source && source !== "all") where.source = source;
@@ -207,15 +198,12 @@ async function deleteOrder(orderId) {
       where: { parentId: orderId },
       transaction,
     });
-    await Promise.all(
-      orderPhotos.map(async (photo) => {
-        if (photo.fileKey) await deleteFileFromS3(photo.fileKey);
-      })
-    );
     await OrderPhotoLinks.destroy({ where: { parentId: orderId }, transaction });
     await Orders.destroy({ where: { id: orderId }, transaction });
 
     await transaction.commit();
+    // Файлы удаляем только после коммита: откат БД не должен терять фото.
+    await Promise.all(orderPhotos.filter((p) => p.fileKey).map((p) => deleteFileFromS3(p.fileKey)));
     sendOrderUpdateMessage(`🗑️ Заказ #${order.name} удален`, "orders");
     return { success: true, message: "Заказ успешно удален" };
   } catch (error) {

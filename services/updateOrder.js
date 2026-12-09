@@ -35,9 +35,6 @@ async function processPhotos(id, rowsPhotos, oldPhotos) {
     const newPhotoIdsSet = new Set(newPhotos.map((p) => p.id).filter(Boolean));
 
     const photosToDelete = oldPhotos.filter((p) => !newPhotoIdsSet.has(p.id));
-    for (const photo of photosToDelete) {
-      if (photo.fileKey) await deleteFileFromS3(photo.fileKey);
-    }
 
     await OrderPhotoLinks.destroy({
       where: { parentId: id, id: photosToDelete.map((p) => p.id) },
@@ -66,6 +63,8 @@ async function processPhotos(id, rowsPhotos, oldPhotos) {
     }
 
     await photoTransaction.commit();
+    // Файлы удаляем только после коммита: откат БД не должен терять фото.
+    await Promise.all(photosToDelete.filter((p) => p.fileKey).map((p) => deleteFileFromS3(p.fileKey)));
   } catch (error) {
     console.error("❌ Помилка при оновленні фото:", error);
     await photoTransaction.rollback();
@@ -90,7 +89,8 @@ async function updateOrder(
 
   const mainTransaction = await Orders.sequelize.transaction();
   try {
-    await order.update(orderData, { transaction: mainTransaction });
+    const { id: _id, order_number, createdAt, updatedAt, ...fields } = orderData;
+    await order.update(fields, { transaction: mainTransaction });
     await deleteRelatedData(id, mainTransaction);
 
     await handleOrderDeads(orderDeads, id, mainTransaction);
