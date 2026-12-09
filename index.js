@@ -20,12 +20,9 @@ const roleRoutes = require("./router/roles");
 const userRoutes = require("./router/users");
 const warehouse = require("./router/warehouse");
 
-const bodyParser = require("body-parser");
-
 app.use(cors());
 app.use(express.json({ limit: "100mb" }));
-app.use(bodyParser.json({ limit: "100mb" }));
-app.use(bodyParser.urlencoded({ limit: "100mb", extended: true }));
+app.use(express.urlencoded({ limit: "100mb", extended: true }));
 app.use("/auth", authRoutes);
 app.use("/arrival", arrival);
 app.use("/defective", defective);

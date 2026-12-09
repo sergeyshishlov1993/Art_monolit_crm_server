@@ -69,8 +69,6 @@ router.post("/create-user", async (req, res) => {
 
     await transaction.commit();
 
-    const userFromDB = await User.findOne({ where: { id: user.id } });
-
     res.status(201).json({ message: "User created successfully", user });
   } catch (error) {
     console.error("Error creating user:", error);

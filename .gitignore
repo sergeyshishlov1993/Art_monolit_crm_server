@@ -21,6 +21,7 @@ coverage
 # Environment files
 .env
 .env.*
+!.env.example
 
 # Cypress files
 /cypress/videos/
