@@ -24,7 +24,7 @@ module.exports = (sequelize) => {
     },
     weight: Sequelize.STRING,
     quantity: Sequelize.FLOAT,
-    defective: Sequelize.STRING,
+    defective: Sequelize.FLOAT,
 
     createdAt: {
       type: Sequelize.DATE,

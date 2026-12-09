@@ -53,80 +53,40 @@ router.post("/create", async (req, res) => {
 router.post("/transfer-to-warehouse", async (req, res) => {
   const transaction = await Arrival.sequelize.transaction();
   try {
-    const arrivals = await Arrival.findAll();
-
-
-
-    if (arrivals.length === 0) {
+    const arrivals = await Arrival.findAll({ transaction, lock: transaction.LOCK.UPDATE });
+    if (!arrivals.length) {
+      await transaction.rollback();
       return res.status(404).json({ message: "Нет данных для переноса" });
     }
 
     for (const arrival of arrivals) {
-      const warehouseData = {
-        id: arrival.materialId,
-        name: arrival.name,
-        length: arrival.length,
-        width: arrival.width,
-        thickness: arrival.thickness,
-        weight: arrival.weight,
-        priceM2: arrival.priceM2,
-        price: arrival.price,
-        quantity: arrival.quantity,
-        defective: arrival.defective || 0,
-        createdAt: arrival.createdAt,
-        updatedAt: arrival.updatedAt,
-      };
+      const { name, length, width, thickness, weight, priceM2, price } = arrival;
+      // Сначала по id (материал, заказанный под дефицит склада), иначе — тот же камень по названию, размерам и цене.
+      const warehouseItem =
+        (await Warehouse.findByPk(arrival.materialId, { transaction })) ||
+        (await Warehouse.findOne({ where: { name, length, width, thickness, priceM2, price }, transaction })) ||
+        Warehouse.build({ id: arrival.materialId, name, length, width, thickness, weight, priceM2, price, quantity: 0 });
 
-      const [warehouseItem, created] = await Warehouse.findOrCreate({
-        where: { id: arrival.materialId },
-        defaults: warehouseData,
-        transaction,
-      });
+      warehouseItem.quantity = (warehouseItem.quantity ?? 0) + (arrival.quantity ?? 0);
+      await warehouseItem.save({ transaction });
 
-      if (!created) {
-        warehouseItem.quantity =
-          Number(warehouseItem.quantity || 0) + Number(arrival.quantity || 0);
-        warehouseItem.defective =
-          Number(warehouseItem.defective || 0) + Number(arrival.defective || 0);
+      // Брак из прихода сразу в брак склада (сверх уже имеющегося).
+      if (arrival.defective > 0) {
+        const record = await Defective.findOne({ where: { warehouseId: warehouseItem.id }, transaction });
+        const defective = (record?.quantity ?? 0) + arrival.defective;
+        warehouseItem.defective = defective;
         await warehouseItem.save({ transaction });
-      }
-
-      const defectiveQuantity = parseFloat(arrival.defective) || 0;
-      if (defectiveQuantity > 0) {
-        let defectiveRecord = await Defective.findOne({
-          where: { warehouseId: warehouseItem.id },
-          transaction,
-        });
-
-        if (defectiveRecord) {
-          defectiveRecord.quantity += defectiveQuantity;
-          await defectiveRecord.save({ transaction });
-        } else {
-          await Defective.create(
-            {
-              warehouseId: warehouseItem.id,
-              name: warehouseItem.name,
-              length: warehouseItem.length,
-              width: warehouseItem.width,
-              thickness: warehouseItem.thickness,
-              priceM2: warehouseItem.priceM2,
-              price: warehouseItem.price,
-              weight: warehouseItem.weight,
-              quantity: defectiveQuantity,
-            },
-            { transaction }
-          );
-        }
+        record
+          ? await record.update({ quantity: defective }, { transaction })
+          : await Defective.create({ warehouseId: warehouseItem.id, name, length, width, thickness, priceM2, price, weight, quantity: defective }, { transaction });
       }
     }
 
-
+    // Приход очищается в той же транзакции — повторный клик ничего не удвоит.
+    await Arrival.destroy({ where: {}, transaction });
     await transaction.commit();
 
-    res.status(200).json({
-      message:
-        "Данные успешно перенесены в Warehouse и таблица Arrival очищена",
-    });
+    res.status(200).json({ message: "Данные перенесены на склад, приход очищен" });
   } catch (error) {
     await transaction.rollback();
     console.error("Ошибка при переносе данных:", error);

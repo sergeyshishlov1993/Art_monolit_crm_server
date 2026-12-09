@@ -1,6 +1,9 @@
 const { models } = require("../models/index");
 const { Warehouse, Materials, OrderMaterials } = models;
 const { Op } = require("sequelize");
+const { sendLowStockNotification } = require("./notificationService");
+
+const LOW_STOCK = 5; // порог из старого кода уведомлений
 
 async function findMaterial(material, transaction) {
   return await Materials.findOne({
@@ -20,7 +23,8 @@ async function handleCustomMaterial(material, transaction) {
   const newQuantity = parseFloat(material.quantity) || 0;
 
   if (existingMaterial) {
-    existingMaterial.quantity = newQuantity;
+    // Один кастомный материал может быть в нескольких заказах — суммируем.
+    existingMaterial.quantity += newQuantity;
     await existingMaterial.save({ transaction });
     return existingMaterial;
   } else {
@@ -170,6 +174,10 @@ async function handleOrderMaterials(
         await createMissingMaterial({ ...warehouseItem.toJSON(), id: warehouseItem.id }, deficit, transaction);
       }
       await warehouseItem.save({ transaction });
+      if (warehouseItem.quantity < LOW_STOCK) {
+        const { name, length, width, thickness } = warehouseItem;
+        sendLowStockNotification(`${name} ${length}x${width}x${thickness}`, warehouseItem.quantity);
+      }
       await OrderMaterials.create(
           { ...material, quantity: requiredQty, deficit, parentId },
           { transaction }

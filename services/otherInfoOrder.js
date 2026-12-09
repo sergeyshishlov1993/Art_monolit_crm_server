@@ -5,7 +5,7 @@ const { OrderDeads, OrderMaterials, OrderWorks, OrderServices } = models;
 const {
   returnMaterialsToWarehouse,
   reverseMaterialDeficit,
-
+  reverseCustomMaterial,
 } = require("./materialService");
 
 async function handleOrderDeads(orderDeads, parentId, transaction) {
@@ -44,6 +44,7 @@ async function deleteRelatedData(parentId, transaction) {
 
   await returnMaterialsToWarehouse(orderMaterials, transaction);
   await reverseMaterialDeficit(orderMaterials, transaction);
+  await reverseCustomMaterial(orderMaterials, transaction);
 
   await OrderMaterials.destroy({ where: { parentId }, transaction });
   await OrderWorks.destroy({ where: { parentId }, transaction });

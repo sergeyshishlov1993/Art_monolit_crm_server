@@ -4,6 +4,7 @@ const router = Router();
 const { models } = require("../models/index");
 const { Defective, Warehouse } = models;
 const { Op } = require("sequelize");
+const { setDefective } = require("../services/defectiveService");
 
 router.get("/", async (req, res) => {
   const { search } = req.query;
@@ -49,37 +50,12 @@ router.put("/update-quantity/:id", async (req, res) => {
       return res.status(404).json({ message: "Склад не найден" });
     }
 
-    const previousDefective = defectiveItem.quantity;
-    let warehouseStock = warehouseItem.quantity;
-
-    let newDefectiveQuantity = quantity;
-    let newWarehouseQuantity = warehouseStock;
-
-    if (quantity > previousDefective) {
-      const additionalDefective = quantity - previousDefective;
-
-      if (warehouseStock >= additionalDefective) {
-        newWarehouseQuantity -= additionalDefective;
-      } else {
-        newWarehouseQuantity = 0;
-      }
-    } else if (quantity < previousDefective) {
-      const returnToStock = previousDefective - quantity;
-      newWarehouseQuantity += returnToStock;
-    }
-
-    defectiveItem.quantity = newDefectiveQuantity;
-    warehouseItem.quantity = newWarehouseQuantity;
-    warehouseItem.defective = newDefectiveQuantity;
-
-    await defectiveItem.save({ transaction });
-    await warehouseItem.save({ transaction });
+    await setDefective(warehouseItem, Number(quantity) || 0, transaction);
 
     await transaction.commit();
 
     res.status(200).json({
       message: "Количество успешно обновлено",
-      defectiveItem,
       warehouseItem,
     });
   } catch (error) {
@@ -95,13 +71,15 @@ router.delete("/delete/:id", async (req, res) => {
   try {
     const { id } = req.params;
 
-    const defectiveItem = await Defective.findByPk(id);
+    const defectiveItem = await Defective.findByPk(id, { transaction });
 
     if (!defectiveItem) {
       await transaction.rollback();
       return res.status(404).json({ message: "Запись не найдена" });
     }
 
+    // Удаление брака = списание: остаток склада не меняется, брак на складе обнуляется.
+    await Warehouse.update({ defective: 0 }, { where: { id: defectiveItem.warehouseId }, transaction });
     await defectiveItem.destroy({ transaction });
 
     await transaction.commit();

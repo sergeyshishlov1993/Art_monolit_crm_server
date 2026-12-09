@@ -16,8 +16,8 @@ module.exports = (sequelize) => {
     priceM2: Sequelize.STRING,
     price: Sequelize.STRING,
     weight: Sequelize.STRING,
-    quantity: Sequelize.STRING,
-    defective: Sequelize.STRING,
+    quantity: Sequelize.FLOAT,
+    defective: Sequelize.FLOAT,
 
     createdAt: {
       type: Sequelize.DATE,

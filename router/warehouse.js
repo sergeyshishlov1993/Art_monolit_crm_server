@@ -2,7 +2,8 @@ const { Router } = require("express");
 const router = Router();
 
 const { models } = require("../models/index");
-const { Warehouse, Defective } = models;
+const { Warehouse } = models;
+const { setDefective } = require("../services/defectiveService");
 const { Op } = require("sequelize");
 
 router.get("/", async (req, res) => {
@@ -76,66 +77,9 @@ router.put("/update/:id", async (req, res) => {
       return res.status(404).json({ message: "Товар не найден" });
     }
 
-    const newDefective = item.defective || 0;
-
-    let defectiveRecord = await Defective.findOne({
-      where: { warehouseId: id },
-      transaction,
-    });
-
-    const previousDefective = existingItem.defective || 0;
-    const previousDefectiveQuantity = defectiveRecord
-      ? defectiveRecord.quantity
-      : 0;
-
-    let defectiveDifference = newDefective - previousDefectiveQuantity;
-
-    await existingItem.update(item, { transaction });
-
-    let newQuantity = existingItem.quantity;
-
-    if (defectiveDifference > 0) {
-      if (newQuantity - defectiveDifference < 0) {
-        defectiveDifference = newQuantity;
-        newQuantity = 0;
-      } else {
-        newQuantity -= defectiveDifference;
-      }
-    }
-
-    await existingItem.update(
-      {
-        quantity: newQuantity,
-        defective: newDefective,
-      },
-      { transaction }
-    );
-
-    if (newDefective > 0) {
-      if (!defectiveRecord) {
-        defectiveRecord = await Defective.create(
-          {
-            warehouseId: id,
-            name: existingItem.name,
-            length: existingItem.length,
-            width: existingItem.width,
-            thickness: existingItem.thickness,
-            priceM2: existingItem.priceM2,
-            price: existingItem.price,
-            weight: existingItem.weight,
-            quantity: newDefective,
-          },
-          { transaction }
-        );
-      } else {
-        await defectiveRecord.update(
-          { quantity: newDefective },
-          { transaction }
-        );
-      }
-    } else if (defectiveRecord) {
-      await defectiveRecord.destroy({ transaction });
-    }
+    const { defective, ...fields } = item;
+    await existingItem.update(fields, { transaction });
+    if (defective !== undefined) await setDefective(existingItem, Number(defective) || 0, transaction);
 
     await transaction.commit();
 
