@@ -13,7 +13,7 @@ const {
 
 // Фото пишутся в транзакции заказа. Возвращает убранные фото — их файлы удаляются из S3 после коммита.
 async function savePhotos(id, rowsPhotos, transaction) {
-  const newPhotos = [...(rowsPhotos.carvings || []), ...(rowsPhotos.artistic || [])];
+  const newPhotos = [...(rowsPhotos.carvings || []), ...(rowsPhotos.artistic || []), ...(rowsPhotos.mockups || [])];
   const existing = await OrderPhotoLinks.findAll({ where: { parentId: id }, transaction });
   // Принимаем id только фото этого заказа: чужой id иначе перенёс бы фото другого заказа сюда.
   const ownIds = new Set(existing.map((p) => p.id));

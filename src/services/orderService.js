@@ -86,7 +86,7 @@ async function createOrder(
       handleOrderWorks(orderWorks, order.id, transaction),
       handleOrderServices(orderServices, order.id, transaction),
       handleOrderPhotos(
-        [...(rowsPhotos?.carvings || []), ...(rowsPhotos?.artistic || [])],
+        [...(rowsPhotos?.carvings || []), ...(rowsPhotos?.artistic || []), ...(rowsPhotos?.mockups || [])],
         order.id,
         transaction
       ),

@@ -153,3 +153,15 @@ test("правка фото — одна транзакция с заказом;
   assert.deepEqual(deletedKeys, ["uploads/b.jpg"]);
   assert.equal(await models.OrderPhotoLinks.count({ where: { parentId: order.id } }), 1);
 });
+
+test("макеты дизайнера (картинки и PSD) сохраняются при создании и правке заказа", async () => {
+  const psd = { key: "uploads/m.psd", url: "https://x/m.psd", type: "mockups", description: "макет.psd" };
+  const order = (await create({ name: "Заказ", storeAddress: "Магазин" }, { rowsPhotos: { mockups: [psd] } })).body.order;
+  const saved = await models.OrderPhotoLinks.findOne({ where: { parentId: order.id } });
+  assert.deepEqual([saved.type, saved.fileKey], ["mockups", "uploads/m.psd"]);
+
+  const jpg = { key: "uploads/m.jpg", url: "https://x/m.jpg", type: "mockups" };
+  const res = await update(order.id, { name: "Заказ", storeAddress: "Магазин" }, { rowsPhotos: { mockups: [{ ...psd, id: saved.id }, jpg] } });
+  assert.equal(res.status, 200);
+  assert.equal(await models.OrderPhotoLinks.count({ where: { parentId: order.id, type: "mockups" } }), 2);
+});
