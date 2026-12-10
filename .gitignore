@@ -38,4 +38,13 @@ coverage
 *.sw?
 
 # TypeScript build info files
-*.tsbuildinfoconfig/config.js
+*.tsbuildinfo
+
+# Секреты и дампы базы: пароли и ключи — только в .env на сервере
+*.pem
+*.key
+*.p12
+*.sql
+*.sql.gz
+!docker/init.sql
+
