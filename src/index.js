@@ -30,6 +30,9 @@ app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req
 // Просчёты читает и тот, кто пишет заказы (перевод просчёта идёт через /orders/create).
 app.use("/pre-orders", authenticate, perm(["calculation", "can_write_orders"], ["calculation"]), require("./routes/preOrdersCalc"));
 // Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
+// Готовые памятники с сайта для конструктора макета.
+app.use("/mockup-variants", authenticate, can("orders", "can_write_orders"), require("./routes/mockupVariants"));
+app.use("/mockup-drafts", authenticate, can("orders", "can_write_orders"), require("./routes/mockupDrafts"));
 app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./routes/warehouse"));
 
 app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(async (req, res) => {

@@ -34,6 +34,7 @@ models.Role = require("./Role")(sequelize, DataTypes);
 models.UserRole = require("./UserRole")(sequelize, DataTypes);
 models.RolePermission = require("./RolePermission")(sequelize, DataTypes);
 models.Stores = require("./Stores")(sequelize, DataTypes);
+models.MockupDrafts = require("./MockupDrafts")(sequelize, DataTypes);
 
 models.User.belongsToMany(models.Role, {
   through: models.UserRole,
@@ -58,6 +59,8 @@ models.Permission.belongsToMany(models.Role, {
   foreignKey: "permissionId",
   otherKey: "roleId",
 });
+
+models.MockupDrafts.belongsTo(models.User, { foreignKey: "userId", as: "author" });
 
 Object.values(models).forEach((model) => {
   if (model.associate) {
