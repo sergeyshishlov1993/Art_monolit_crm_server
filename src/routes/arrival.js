@@ -2,7 +2,7 @@ const { Router } = require("express");
 const router = Router();
 
 const { sequelize, models } = require("../models/index");
-const { Arrival, Warehouse, Defective } = models;
+const { Arrival, Warehouse, Defective, Materials, OrderMaterials, Orders } = models;
 const { Op } = require("sequelize");
 const { v4: uuidv4 } = require('uuid');
 const { wrap } = require("../middleware/auth");
@@ -19,6 +19,35 @@ router.post("/create", wrap(async (req, res) => {
   res.status(200).json({ message: "Успешно добавленно", materials });
 }));
 
+// Приход сначала закрывает дефицит заказов по этому камню — от старых заказов к новым, кроме завершённых
+// и отменённых. Возвращает остаток для общего склада.
+async function coverOrderDeficits(warehouseId, quantity, transaction) {
+  let available = quantity;
+  const short = await OrderMaterials.findAll({
+    where: { warehouseId, deficit: { [Op.gt]: 0 } },
+    include: { model: Orders, required: true, where: { archivedAt: null, [Op.or]: [{ status: null }, { status: { [Op.notIn]: ["completed", "cancelled"] } }] } },
+    // При равном времени (старые заказы хранят время до секунды) — по числу в номере заказа: «te-9» раньше «te-10».
+    order: [[Orders, "createdAt", "ASC"], [sequelize.literal("CAST(SUBSTRING_INDEX(`Order`.`order_number`, '-', -1) AS UNSIGNED)"), "ASC"]],
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  for (const row of short) {
+    if (available <= 0) break;
+    const covered = Math.min(row.deficit, available);
+    available -= covered;
+    await row.update({ deficit: row.deficit - covered }, { transaction });
+  }
+  return available;
+}
+
+async function reduceMaterialOrder(id, quantity, transaction) {
+  if (quantity <= 0) return;
+  const ordered = await Materials.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!ordered) return;
+  ordered.quantity -= quantity;
+  await (ordered.quantity > 0 ? ordered.save({ transaction }) : ordered.destroy({ transaction }));
+}
+
 router.post("/transfer-to-warehouse", wrap(async (req, res) => {
   const moved = await sequelize.transaction(async (transaction) => {
     const arrivals = await Arrival.findAll({ transaction, lock: transaction.LOCK.UPDATE });
@@ -26,13 +55,21 @@ router.post("/transfer-to-warehouse", wrap(async (req, res) => {
 
     for (const arrival of arrivals) {
       const { name, length, width, thickness, weight, priceM2, price } = arrival;
+      const quantity = arrival.quantity ?? 0;
       // Сначала по id (материал, заказанный под дефицит склада), иначе — тот же камень по названию, размерам и цене.
+      const lock = transaction.LOCK.UPDATE;
       const warehouseItem =
-        (await Warehouse.findByPk(arrival.materialId, { transaction })) ||
-        (await Warehouse.findOne({ where: { name, length, width, thickness, priceM2, price }, transaction })) ||
+        (await Warehouse.findByPk(arrival.materialId, { transaction, lock })) ||
+        (await Warehouse.findOne({ where: { name, length, width, thickness, priceM2, price }, transaction, lock })) ||
         Warehouse.build({ id: arrival.materialId, name, length, width, thickness, weight, priceM2, price, quantity: 0 });
 
-      warehouseItem.quantity = (warehouseItem.quantity ?? 0) + (arrival.quantity ?? 0);
+      const available = await coverOrderDeficits(warehouseItem.id, quantity, transaction);
+      await reduceMaterialOrder(arrival.materialId, quantity, transaction);
+      // У ручного прихода свой id. Закрытый им дефицит уменьшает закупку по id склада.
+      if (arrival.materialId !== warehouseItem.id) {
+        await reduceMaterialOrder(warehouseItem.id, quantity - available, transaction);
+      }
+      warehouseItem.quantity = (warehouseItem.quantity ?? 0) + available;
       await warehouseItem.save({ transaction });
 
       // Брак из прихода сразу в брак склада (сверх уже имеющегося).

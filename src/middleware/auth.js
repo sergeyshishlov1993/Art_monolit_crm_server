@@ -14,20 +14,26 @@ const authenticate = (req, res, next) => {
 const loadUser = (id) =>
   models.User.findByPk(id, { include: { model: models.Role, include: models.Permission } });
 
+const hasPermission = (user, ...keys) =>
+  user.isOwner || user.Roles.some((role) => role.Permissions.some((p) => keys.includes(p.key)));
+
+// Пользователь из БД кладётся в req.currentUser — роуты берут из него магазин и права.
 const can = (...keys) => (req, res, next) =>
   loadUser(req.user.id)
     .then((user) => {
       // Пользователя удалили, а токен ещё жив → 401, фронт разлогинит.
       if (!user) return res.status(401).json({ error: "Unauthorized" });
-      user.isOwner || user.Roles.some((role) => role.Permissions.some((p) => keys.includes(p.key)))
-        ? next()
-        : res.status(403).json({ error: "Forbidden" });
+      req.currentUser = user;
+      hasPermission(user, ...keys) ? next() : res.status(403).json({ error: "Forbidden" });
     })
     .catch(next);
+
+// Магазин, которым ограничен пользователь; null — видит все (владелец и сотрудники без магазина, например цех).
+const storeOf = (user) => (user.isOwner || !user.address || user.address === "Все магазины" ? null : user.address);
 
 // Async-роут: ошибка уходит в общий обработчик 500, а не роняет процесс.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const ownerOnly = can();
 
-module.exports = { authenticate, can, ownerOnly, wrap };
+module.exports = { authenticate, can, hasPermission, storeOf, ownerOnly, wrap };

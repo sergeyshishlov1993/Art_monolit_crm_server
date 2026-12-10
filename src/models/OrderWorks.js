@@ -1,4 +1,5 @@
 const { Sequelize } = require("sequelize");
+const money = require("./money");
 
 module.exports = (sequelize) => {
   const OrderWorks = sequelize.define(
@@ -14,7 +15,7 @@ module.exports = (sequelize) => {
         allowNull: false,
       },
       name: Sequelize.STRING,
-      price: Sequelize.STRING,
+      price: money("price"),
       parentTitle: Sequelize.STRING,
     },
     {

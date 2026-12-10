@@ -6,7 +6,12 @@ const { PreOrders, PreOrderMaterials, PreOrderServices, PreOrderWorks } =
   models;
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
-const { wrap } = require("../middleware/auth");
+const { wrap, storeOf } = require("../middleware/auth");
+
+// Пользователь с магазином работает только с просчётами своего магазина; чужой — как несуществующий.
+const scoped = (req) => storeOf(req.currentUser);
+const inStore = (req, record) => record && (!scoped(req) || record.storeAddress === scoped(req));
+const notFound = (res) => res.status(404).json({ message: "Просчёт не найден" });
 
 async function handlePreOrderItems(items, parentId, transaction, Model) {
   if (!items?.length) return;
@@ -50,7 +55,9 @@ router.get("/", wrap(async (req, res) => {
     ];
   }
 
-  if (storeAddress) {
+  if (scoped(req)) {
+    where.storeAddress = scoped(req);
+  } else if (storeAddress) {
     where.storeAddress = { [Op.like]: `%${storeAddress}%` };
   }
 
@@ -91,12 +98,13 @@ router.get("/:id", wrap(async (req, res) => {
     where: { id },
     include: [PreOrderMaterials, PreOrderWorks, PreOrderServices],
   });
-  if (!order) return res.status(404).json({ message: `Просчет с ID ${id} не найден` });
+  if (!inStore(req, order)) return notFound(res);
   res.status(200).json({ message: `Успешно (Просчет, ${id})`, order });
 }));
 
 router.post("/create-preorder", wrap(async (req, res) => {
-  const { preOrderData, preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
+  const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
+  const preOrderData = scoped(req) ? { ...req.body.preOrderData, storeAddress: scoped(req) } : req.body.preOrderData;
 
   const preOrder = await sequelize.transaction(async (transaction) => {
     const preOrder = await PreOrders.create(preOrderData, { transaction });
@@ -111,10 +119,11 @@ router.post("/create-preorder", wrap(async (req, res) => {
 
 router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
-  const { preOrderData, preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
+  const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
+  const preOrderData = scoped(req) ? { ...req.body.preOrderData, storeAddress: scoped(req) } : req.body.preOrderData;
 
   const preOrder = await PreOrders.findByPk(id);
-  if (!preOrder) return res.status(404).json({ message: "Передзамовлення не знайдено" });
+  if (!inStore(req, preOrder)) return notFound(res);
 
   // Позиции пересоздаются целиком.
   await sequelize.transaction(async (transaction) => {
@@ -130,15 +139,9 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   res.status(200).json({ message: "Передзамовлення успішно оновлено", preOrder });
 }));
 
-router.put("/update-preorder-status/:id", wrap(async (req, res) => {
-  const preOrder = await PreOrders.findByPk(req.params.id);
-  if (!preOrder) return res.status(404).json({ message: "Передзамовлення не знайдено" });
-  await preOrder.update({ isDraft: false, isPublic: true });
-  res.status(200).json({ message: "Статус передзамовлення успішно оновлено", preOrder });
-}));
-
 router.delete("/remove-order/:orderId", wrap(async (req, res) => {
   const { orderId } = req.params;
+  if (!inStore(req, await PreOrders.findByPk(orderId))) return notFound(res);
 
   await sequelize.transaction(async (transaction) => {
     await PreOrderMaterials.destroy({ where: { parentId: orderId }, transaction });

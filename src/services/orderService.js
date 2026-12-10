@@ -7,11 +7,11 @@ const {
   OrderServices,
   OrderStatuses,
   OrderPhotoLinks,
+  PreOrders,
 } = models;
 const {
   handleOrderMaterials,
   reverseMaterialDeficit,
-  deleteCustomMaterials,
   returnMaterialsToWarehouse,
   reverseCustomMaterial
 } = require("./materialService");
@@ -21,10 +21,11 @@ const {
   handleOrderWorks,
 } = require("./otherInfoOrder");
 const { sendOrderUpdateMessage } = require("./notificationService");
-const { handleOrderPhotos, deleteFileFromS3 } = require("./photoService");
+const { handleOrderPhotos } = require("./photoService");
 const { selectStatus } = require("./statusService");
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
+const { orderTotals } = require("../utils/orderTotals");
 
 async function createOrder(
   orderData,
@@ -32,10 +33,25 @@ async function createOrder(
   orderMaterials,
   orderWorks,
   orderServices,
-  rowsPhotos
+  rowsPhotos,
+  preOrderId
 ) {
   const transaction = await Orders.sequelize.transaction();
   try {
+    // Перевод просчёта: блокируем строку просчёта, чтобы параллельный повтор ждал и получил тот же заказ.
+    if (preOrderId) {
+      const preOrder = await PreOrders.findByPk(preOrderId, { transaction, lock: transaction.LOCK.UPDATE });
+      const existing = preOrder && (await Orders.findOne({ where: { preOrderId }, transaction }));
+      if (!preOrder || existing || !preOrder.isDraft) {
+        await transaction.rollback();
+        if (existing) return { success: true, order: existing };
+        return preOrder
+          ? { success: false, status: 409, message: "Просчёт уже переведён в заказ" }
+          : { success: false, status: 404, message: "Просчёт не найден" };
+      }
+      await preOrder.update({ isDraft: false, isPublic: true }, { transaction });
+    }
+
     const prefix = orderData.storeAddress ? orderData.storeAddress.slice(0, 2).toLowerCase() : "xx";
     // Атомарный счётчик на префикс: параллельные заказы ждут блокировку строки и получают разные номера.
     await Orders.sequelize.query(
@@ -48,7 +64,17 @@ async function createOrder(
     });
     const { id, createdAt, updatedAt, ...fields } = orderData;
 
-    const order = await Orders.create({ ...fields, order_number: `${prefix}-${last}` }, { transaction });
+    const order = await Orders.create(
+      {
+        ...fields,
+        ...orderTotals(orderData, orderMaterials, orderServices, orderWorks),
+        status: "new",
+        archivedAt: null,
+        preOrderId: preOrderId || null,
+        order_number: `${prefix}-${last}`,
+      },
+      { transaction }
+    );
     await OrderStatuses.create(
       { parentId: order.id, new: true },
       { transaction }
@@ -56,7 +82,7 @@ async function createOrder(
 
     await Promise.all([
       handleOrderDeads(orderDeads, order.id, transaction),
-      handleOrderMaterials(orderMaterials, order.id, transaction, false),
+      handleOrderMaterials(orderMaterials, order.id, transaction),
       handleOrderWorks(orderWorks, order.id, transaction),
       handleOrderServices(orderServices, order.id, transaction),
       handleOrderPhotos(
@@ -78,8 +104,8 @@ async function createOrder(
   hour: "2-digit", minute: "2-digit",
 })}\n
     🔄 <b>Новый статус:</b> ${selectStatus(order.status)}\n
-    💳 <b>Предоплата:</b> ${order.prepayment}₴\n
-    💵 <b>К оплате:</b> ${order.totalPrice}₴\n
+    💳 <b>Предоплата:</b> ${Number(order.prepayment)}₴\n
+    💵 <b>К оплате:</b> ${Number(order.totalPrice)}₴\n
     💻 <b>Источник:</b> ${order.source}\n
     `;
     sendOrderUpdateMessage(message, "orders");
@@ -87,63 +113,47 @@ async function createOrder(
   } catch (error) {
     await transaction.rollback();
     console.error("Ошибка при создании заказа:", error);
-    if (rowsPhotos) {
-      const allPhotos = [
-        ...(rowsPhotos.carvings || []),
-        ...(rowsPhotos.artistic || []),
-      ];
-      await Promise.all(
-        allPhotos.map(async (photo) => {
-          if (photo.key) await deleteFileFromS3(photo.key);
-        })
-      );
-    }
+    // Загруженные фото не удаляем: форма остаётся с ними, и повторное сохранение должно их найти.
     throw error;
   }
 }
 
-async function getOrders(query) {
-  try {
-    const { status, startDate, endDate, search, storeAddress, page = 1, per_page = 10, source } = query;
-    const where = {};
-    const limit = parseInt(per_page) || 10;
-    const currentPage = Math.max(1, parseInt(page) || 1);
-    const offset = (currentPage - 1) * limit;
-
-    if (startDate && endDate) {
-      where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
-    }
-    if (status && status !== "all") where.status = status;
-    if (source && source !== "all") where.source = source;
-    if (search) {
-      where[Op.or] = [
-        { order_number: { [Op.like]: `%${search}%` } },
-        { phone: { [Op.like]: `%${search}%` } },
-        { first_name: { [Op.like]: `%${search}%` } },
-        { second_name: { [Op.like]: `%${search}%` } },
-      ];
-    }
-    if (storeAddress && storeAddress !== "Все магазины") where.storeAddress = storeAddress;
-
-    const totalOrders = await Orders.count({ where });
-    const orders = await Orders.findAll({
-      where,
-      include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks ],
-      order: [["createdAt", "DESC"]],
-      limit,
-      offset,
-    });
-
-    return {
-      orders,
-      totalOrders,
-      currentPage,
-      perPage: limit,
-      totalPages: Math.ceil(totalOrders / limit),
-    };
-  } catch (error) {
-    throw error;
+function orderFilters({ status, startDate, endDate, search, storeAddress, source, archived }) {
+  const where = { archivedAt: archived === "true" ? { [Op.ne]: null } : null };
+  if (startDate && endDate) where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
+  if (status && status !== "all") where.status = status;
+  if (source && source !== "all") where.source = source;
+  if (search) {
+    where[Op.or] = ["order_number", "phone", "first_name", "second_name"]
+      .map((field) => ({ [field]: { [Op.like]: `%${search}%` } }));
   }
+  if (storeAddress && storeAddress !== "Все магазины") where.storeAddress = storeAddress;
+  return where;
+}
+
+async function getOrders(query) {
+  const { page = 1, per_page = 10 } = query;
+  const where = orderFilters(query);
+  const limit = parseInt(per_page) || 10;
+  const currentPage = Math.max(1, parseInt(page) || 1);
+  const offset = (currentPage - 1) * limit;
+
+  const totalOrders = await Orders.count({ where });
+  const orders = await Orders.findAll({
+    where,
+    include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks ],
+    order: query.archived === "true" ? [["archivedAt", "DESC"], ["createdAt", "DESC"]] : [["createdAt", "DESC"]],
+    limit,
+    offset,
+  });
+
+  return {
+    orders,
+    totalOrders,
+    currentPage,
+    perPage: limit,
+    totalPages: Math.ceil(totalOrders / limit),
+  };
 }
 
 async function getOrderById(orderId) {
@@ -159,14 +169,7 @@ async function getOrderById(orderId) {
 
 async function getOrdersWithTotal(query) {
   try {
-    const { startDate, endDate, storeAddress, source } = query;
-    const where = {};
-    if (startDate && endDate) {
-      where.createdAt = { [Op.between]: kyivDayRange(startDate, endDate) };
-    }
-    if (storeAddress && storeAddress !== "Все магазины") where.storeAddress = storeAddress;
-    if (source && source !== "all") where.source = source;
-
+    const where = orderFilters(query);
     const totalSum = await Orders.sum("totalPrice", { where });
     const totalOrders = await Orders.count({ where });
     return { totalOrders, totalSum: totalSum || 0 };
@@ -176,40 +179,25 @@ async function getOrdersWithTotal(query) {
   }
 }
 
-async function deleteOrder(orderId) {
-  const transaction = await Orders.sequelize.transaction();
-  try {
-    const order = await Orders.findByPk(orderId, { transaction });
-    if (!order) throw new Error("Заказ не найден");
+async function setOrderArchived(id, archived, storeAddress) {
+  return Orders.sequelize.transaction(async (transaction) => {
+    const order = await Orders.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!order || (storeAddress && order.storeAddress !== storeAddress)) return null;
+    if (Boolean(order.archivedAt) === archived) return order;
 
-    const orderMaterials = await OrderMaterials.findAll({
-      where: { parentId: orderId },
-      transaction,
-    });
-
-    if (order.status !== 'completed') {
-      await returnMaterialsToWarehouse(orderMaterials, transaction);
-      await reverseMaterialDeficit(orderMaterials, transaction);
-      await reverseCustomMaterial(orderMaterials, transaction);
+    // Завершённый заказ израсходовал материалы, отменённый вернул резерв при отмене.
+    if (!["completed", "cancelled"].includes(order.status)) {
+      const materials = await OrderMaterials.findAll({ where: { parentId: id }, transaction });
+      if (archived) {
+        await returnMaterialsToWarehouse(materials, transaction);
+        await reverseMaterialDeficit(materials, transaction);
+        await reverseCustomMaterial(materials, transaction);
+      } else {
+        await handleOrderMaterials(materials, id, transaction, true);
+      }
     }
-    await deleteCustomMaterials(orderMaterials, orderId, transaction);
-
-    const orderPhotos = await OrderPhotoLinks.findAll({
-      where: { parentId: orderId },
-      transaction,
-    });
-    await OrderPhotoLinks.destroy({ where: { parentId: orderId }, transaction });
-    await Orders.destroy({ where: { id: orderId }, transaction });
-
-    await transaction.commit();
-    // Файлы удаляем только после коммита: откат БД не должен терять фото.
-    await Promise.all(orderPhotos.filter((p) => p.fileKey).map((p) => deleteFileFromS3(p.fileKey)));
-    sendOrderUpdateMessage(`🗑️ Заказ #${order.name} удален`, "orders");
-    return { success: true, message: "Заказ успешно удален" };
-  } catch (error) {
-    await transaction.rollback();
-    throw error;
-  }
+    return order.update({ archivedAt: archived ? new Date() : null }, { transaction });
+  });
 }
 
 module.exports = {
@@ -217,6 +205,6 @@ module.exports = {
   getOrders,
   getOrderById,
   getOrdersWithTotal,
-  deleteOrder,
+  setOrderArchived,
 };
 

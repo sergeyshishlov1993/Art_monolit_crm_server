@@ -61,6 +61,10 @@ module.exports = (sequelize) => {
         type: Sequelize.BOOLEAN,
         defaultValue: false,
       },
+      cancelled: {
+        type: Sequelize.BOOLEAN,
+        defaultValue: false,
+      },
     },
     {
       timestamps: true,

@@ -1,4 +1,5 @@
 const { Sequelize } = require("sequelize");
+const money = require("./money");
 
 module.exports = (sequelize) => {
   const Materials = sequelize.define("Materials", {
@@ -12,8 +13,8 @@ module.exports = (sequelize) => {
     name: Sequelize.STRING,
     width: Sequelize.STRING,
     thickness: Sequelize.STRING,
-    priceM2: Sequelize.STRING,
-    price: Sequelize.STRING,
+    priceM2: money("priceM2"),
+    price: money("price"),
     weight: Sequelize.STRING,
     quantity: Sequelize.FLOAT,
     defective: Sequelize.STRING,

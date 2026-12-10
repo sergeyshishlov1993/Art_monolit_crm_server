@@ -3,73 +3,45 @@ const { Orders, OrderPhotoLinks } = require("../models/index").models;
 const { deleteFileFromS3 } = require("./photoService");
 const { handleOrderMaterials } = require("../services/materialService");
 const { sendOrderUpdateMessage } = require("../services/notificationService");
+const { orderTotals } = require("../utils/orderTotals");
 const {
   handleOrderDeads,
   handleOrderServices,
   handleOrderWorks,
   deleteRelatedData,
 } = require("./otherInfoOrder");
-async function getNewUploadedFiles(rowsPhotos) {
-  const result = [];
-  if (!rowsPhotos) return result;
 
-  const allPhotos = [
-    ...(rowsPhotos.carvings || []),
-    ...(rowsPhotos.artistic || []),
-  ];
-  for (const photo of allPhotos) {
-    if (photo?.key) {
-      result.push(photo.key);
+// Фото пишутся в транзакции заказа. Возвращает убранные фото — их файлы удаляются из S3 после коммита.
+async function savePhotos(id, rowsPhotos, transaction) {
+  const newPhotos = [...(rowsPhotos.carvings || []), ...(rowsPhotos.artistic || [])];
+  const existing = await OrderPhotoLinks.findAll({ where: { parentId: id }, transaction });
+  // Принимаем id только фото этого заказа: чужой id иначе перенёс бы фото другого заказа сюда.
+  const ownIds = new Set(existing.map((p) => p.id));
+  const keepIds = new Set(newPhotos.map((p) => p.id).filter((pid) => ownIds.has(pid)));
+  const removed = existing.filter((p) => !keepIds.has(p.id));
+
+  await OrderPhotoLinks.destroy({ where: { parentId: id, id: removed.map((p) => p.id) }, transaction });
+
+  for (const photo of newPhotos) {
+    if (!photo.key) {
+      console.warn("⚠️ Пропущено фото без key:", photo);
+      continue;
     }
+    await OrderPhotoLinks.upsert(
+      {
+        id: keepIds.has(photo.id) ? photo.id : uuidv4(),
+        parentId: id,
+        url: photo.url,
+        fileKey: photo.key,
+        description: photo.description || null,
+        type: photo.type,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      { transaction }
+    );
   }
-  return result;
-}
-
-async function processPhotos(id, rowsPhotos, oldPhotos) {
-  const photoTransaction = await Orders.sequelize.transaction();
-  try {
-    const newPhotos = [
-      ...(rowsPhotos.carvings || []),
-      ...(rowsPhotos.artistic || []),
-    ];
-    const newPhotoIdsSet = new Set(newPhotos.map((p) => p.id).filter(Boolean));
-
-    const photosToDelete = oldPhotos.filter((p) => !newPhotoIdsSet.has(p.id));
-
-    await OrderPhotoLinks.destroy({
-      where: { parentId: id, id: photosToDelete.map((p) => p.id) },
-      transaction: photoTransaction,
-    });
-
-    for (const photo of newPhotos) {
-      if (!photo.key) {
-        console.warn("⚠️ Пропущено фото без key:", photo);
-        continue;
-      }
-      const photoId = photo.id || uuidv4();
-      await OrderPhotoLinks.upsert(
-        {
-          id: photoId,
-          parentId: id,
-          url: photo.url,
-          fileKey: photo.key,
-          description: photo.description || null,
-          type: photo.type,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
-        { transaction: photoTransaction }
-      );
-    }
-
-    await photoTransaction.commit();
-    // Файлы удаляем только после коммита: откат БД не должен терять фото.
-    await Promise.all(photosToDelete.filter((p) => p.fileKey).map((p) => deleteFileFromS3(p.fileKey)));
-  } catch (error) {
-    console.error("❌ Помилка при оновленні фото:", error);
-    await photoTransaction.rollback();
-    throw error;
-  }
+  return removed;
 }
 
 async function updateOrder(
@@ -81,61 +53,45 @@ async function updateOrder(
   orderServices,
   rowsPhotos
 ) {
-  const order = await Orders.findByPk(id);
-  if (!order) return { success: false, error: "Заказ не найден" };
-
-  const oldPhotos = await OrderPhotoLinks.findAll({ where: { parentId: id } });
-  const newUploadedFiles = await getNewUploadedFiles(rowsPhotos);
-
-  const mainTransaction = await Orders.sequelize.transaction();
+  const transaction = await Orders.sequelize.transaction();
+  let removedPhotos = [];
+  let order;
   try {
-    const { id: _id, order_number, createdAt, updatedAt, ...fields } = orderData;
-    await order.update(fields, { transaction: mainTransaction });
-    await deleteRelatedData(id, mainTransaction);
-
-    await handleOrderDeads(orderDeads, id, mainTransaction);
-    await handleOrderMaterials(orderMaterials, id, mainTransaction, true);
-    await handleOrderWorks(orderWorks, id, mainTransaction);
-    await handleOrderServices(orderServices, id, mainTransaction);
-
-    await mainTransaction.commit();
-  } catch (error) {
-    console.error("❌ Помилка при оновленні замовлення:", error);
-
-    for (const fileKey of newUploadedFiles) {
-      try {
-        await deleteFileFromS3(fileKey);
-      } catch (s3Error) {
-        console.error(`⚠️ Помилка видалення фото ${fileKey} з S3:`, s3Error);
-      }
+    // Параллельная отмена или архивация ждут завершения правки.
+    order = await Orders.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!order) {
+      await transaction.rollback();
+      return { success: false, error: "Заказ не найден" };
+    }
+    // Отмена окончательная: правка вернула бы камень на склад второй раз.
+    if (order.archivedAt || order.status === "cancelled") {
+      await transaction.rollback();
+      return { success: false, status: 409, error: order.archivedAt ? "Восстановите заказ из архива, чтобы изменить его" : "Отменённый заказ не меняется" };
     }
 
-    await mainTransaction.rollback();
+    // Статус меняется только через change-status-order; номер и связь с просчётом не правятся.
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, ...fields } = orderData;
+    await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
+    await deleteRelatedData(id, transaction);
+
+    await handleOrderDeads(orderDeads, id, transaction);
+    await handleOrderMaterials(orderMaterials, id, transaction);
+    await handleOrderWorks(orderWorks, id, transaction);
+    await handleOrderServices(orderServices, id, transaction);
+    if (rowsPhotos) removedPhotos = await savePhotos(id, rowsPhotos, transaction);
+
+    await transaction.commit();
+  } catch (error) {
+    console.error("❌ Помилка при оновленні замовлення:", error);
+    await transaction.rollback();
+    // Файлы не трогаем: сохранённые фото остаются целы, новые загрузки нужны для повторного сохранения.
     return { success: false, error: "Помилка при оновленні замовлення" };
   }
 
-  try {
-    if (rowsPhotos) {
-      await processPhotos(id, rowsPhotos, oldPhotos);
-    }
-
-    sendOrderUpdateMessage(`✏️ Заказ #${order.name} оновлено`, "orders");
-    return { success: true, order };
-  } catch (error) {
-    console.error("⚠️ Помилка при обробці фотографій:", error);
-
-    for (const fileKey of newUploadedFiles) {
-      try {
-        await deleteFileFromS3(fileKey);
-      } catch (s3Error) {
-        console.error(
-          `⚠️ Повторна помилка видалення ${fileKey} з S3:`,
-          s3Error
-        );
-      }
-    }
-    return { success: false, error: "Помилка при оновленні фотографій" };
-  }
+  // Файлы удаляем только после коммита: откат БД не должен терять фото.
+  await Promise.all(removedPhotos.filter((p) => p.fileKey).map((p) => deleteFileFromS3(p.fileKey)));
+  sendOrderUpdateMessage(`✏️ Заказ #${order.name} оновлено`, "orders");
+  return { success: true, order };
 }
 
 module.exports = {

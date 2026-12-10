@@ -1,26 +1,28 @@
 const { models } = require("../models/index");
 const { Warehouse, Materials, OrderMaterials } = models;
-const { Op } = require("sequelize");
 const { sendLowStockNotification } = require("./notificationService");
 
 const LOW_STOCK = 5; // порог из старого кода уведомлений
 
+// Строка менеджера ищется только среди строк менеджера: ручные и дефицитные строки того же камня — отдельные.
 async function findMaterial(material, transaction) {
   return await Materials.findOne({
     where: {
+      isCreateMenedger: true,
       name: material.name,
       length: material.length || null,
       width: material.width || null,
       thickness: material.thickness || null,
     },
     transaction,
+    lock: transaction.LOCK.UPDATE,
   });
 }
 
 
 async function handleCustomMaterial(material, transaction) {
   const existingMaterial = await findMaterial(material, transaction);
-  const newQuantity = parseFloat(material.quantity) || 0;
+  const newQuantity = material.quantity;
 
   if (existingMaterial) {
     // Один кастомный материал может быть в нескольких заказах — суммируем.
@@ -60,8 +62,9 @@ async function reverseCustomMaterial(orderMaterials, transaction) {
   }
 }
 
+// Строка дефицита — по id склада: так её находят откат дефицита и приход.
 async function createMissingMaterial(material, deficit, transaction) {
-  const existingMaterial = await findMaterial(material, transaction);
+  const existingMaterial = await Materials.findByPk(material.id, { transaction, lock: transaction.LOCK.UPDATE });
   if (!existingMaterial) {
     await Materials.create({
       id: material.id,
@@ -84,7 +87,7 @@ async function createMissingMaterial(material, deficit, transaction) {
 async function returnMaterialsToWarehouse(orderMaterials, transaction) {
   for (const material of orderMaterials) {
     if (material.isCreatedMenedger || !material.warehouseId) continue;
-    const warehouseItem = await Warehouse.findByPk(material.warehouseId, { transaction });
+    const warehouseItem = await Warehouse.findByPk(material.warehouseId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!warehouseItem) {
       console.warn(`Складской товар с ID ${material.warehouseId} не найден.`);
       continue;
@@ -98,7 +101,7 @@ async function returnMaterialsToWarehouse(orderMaterials, transaction) {
 async function reverseMaterialDeficit(orderMaterials, transaction) {
   for (const material of orderMaterials) {
     if (material.isCreatedMenedger || !material.warehouseId || !(material.deficit > 0)) continue;
-    const deficitMaterial = await Materials.findByPk(material.warehouseId, { transaction });
+    const deficitMaterial = await Materials.findByPk(material.warehouseId, { transaction, lock: transaction.LOCK.UPDATE });
     if (deficitMaterial) {
       deficitMaterial.quantity -= material.deficit;
       if (deficitMaterial.quantity <= 0) {
@@ -110,62 +113,31 @@ async function reverseMaterialDeficit(orderMaterials, transaction) {
   }
 }
 
-async function deleteCustomMaterials(orderMaterials, orderId, transaction) {
-  for (const material of orderMaterials) {
-    if (material.isCreatedMenedger) {
-      const otherOrdersCount = await OrderMaterials.count({
-        where: {
-          name: material.name,
-          length: material.length || null,
-          width: material.width || null,
-          thickness: material.thickness || null,
-          parentId: { [Op.ne]: orderId }
-        },
-        transaction
-      });
-
-
-      if (otherOrdersCount === 0) {
-        const materialToDelete = await findMaterial(material, transaction);
-        if (materialToDelete) {
-          await materialToDelete.destroy({ transaction });
-        }
-      }
-    }
-  }
-}
-
-
 async function handleOrderMaterials(
     orderMaterials,
     parentId,
     transaction,
-    isUpdate = false
+    restoring = false
 ) {
-  if (!orderMaterials?.length) return;
-  if (isUpdate) {
-    const oldMaterials = await OrderMaterials.findAll({ where: { parentId }, transaction });
-    await returnMaterialsToWarehouse(oldMaterials, transaction);
-    await reverseMaterialDeficit(oldMaterials, transaction);
-    await reverseCustomMaterial(oldMaterials, transaction);
-    await OrderMaterials.destroy({ where: { parentId }, transaction });
-  }
   for (const material of orderMaterials) {
-    if (!material.name || !(parseFloat(material.quantity) > 0)) continue;
-    if (material.isCreatedMenedger) { // Проверяем isCreatedMenedger
+    let deficit = 0;
+    if (material.isCreatedMenedger) {
       const customMaterial = await handleCustomMaterial(material, transaction);
-      await OrderMaterials.create(
-          { ...material, deficit: 0, parentId, warehouseId: null, materialId: customMaterial.id },
-          { transaction }
-      );
+      if (!restoring) {
+        await OrderMaterials.create({ ...material, deficit, parentId, warehouseId: null, materialId: customMaterial.id }, { transaction });
+      }
     } else {
       if (!material.warehouseId) {
         throw new Error(`Материал "${material.name}" не является кастомным, но у него отсутствует ID склада (warehouseId).`);
       }
-      const warehouseItem = await Warehouse.findByPk(material.warehouseId, { transaction });
-      if (!warehouseItem) throw new Error(`Складской товар с ID ${material.warehouseId} не найден`);
-      let deficit = 0;
-      const requiredQty = parseFloat(material.quantity) || 0;
+      // Блокировка строки склада: параллельный заказ ждёт и читает уже списанный остаток.
+      const warehouseItem = await Warehouse.findByPk(material.warehouseId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!warehouseItem) {
+        const error = new Error(`Материал «${material.name}» больше не числится на складе`);
+        error.code = "ORDER_WAREHOUSE_ITEM_MISSING";
+        throw error;
+      }
+      const requiredQty = material.quantity;
       if (warehouseItem.quantity >= requiredQty) {
         warehouseItem.quantity -= requiredQty;
       } else {
@@ -175,13 +147,11 @@ async function handleOrderMaterials(
       }
       await warehouseItem.save({ transaction });
       if (warehouseItem.quantity < LOW_STOCK) {
-        const { name, length, width, thickness } = warehouseItem;
-        sendLowStockNotification(`${name} ${length}x${width}x${thickness}`, warehouseItem.quantity);
+        const { name, length, width, thickness, quantity } = warehouseItem;
+        transaction.afterCommit(() => { void sendLowStockNotification(`${name} ${length}x${width}x${thickness}`, quantity); });
       }
-      await OrderMaterials.create(
-          { ...material, quantity: requiredQty, deficit, parentId },
-          { transaction }
-      );
+      if (restoring) await material.update({ deficit }, { transaction });
+      else await OrderMaterials.create({ ...material, deficit, parentId }, { transaction });
     }
   }
 }
@@ -192,5 +162,4 @@ module.exports = {
   returnMaterialsToWarehouse,
   reverseMaterialDeficit,
   reverseCustomMaterial,
-  deleteCustomMaterials,
 };

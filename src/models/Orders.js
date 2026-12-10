@@ -1,4 +1,5 @@
 const { Sequelize } = require("sequelize");
+const money = require("./money");
 
 module.exports = (sequelize) => {
   const Orders = sequelize.define("Orders", {
@@ -13,14 +14,16 @@ module.exports = (sequelize) => {
     comment: Sequelize.TEXT,
     name: Sequelize.STRING,
     address: Sequelize.STRING,
-    prepayment: Sequelize.STRING,
-    pay: Sequelize.STRING,
-    totalPrice: Sequelize.STRING,
-    sale: Sequelize.STRING,
+    prepayment: money("prepayment"),
+    pay: money("pay"),
+    totalPrice: money("totalPrice"),
+    sale: money("sale"),
     status: Sequelize.STRING,
     source: Sequelize.STRING,
     storeAddress: Sequelize.STRING,
     isPublic: Sequelize.BOOLEAN,
+    preOrderId: Sequelize.CHAR(36),
+    archivedAt: Sequelize.DATE,
 
     order_number: {
       type: Sequelize.STRING,
@@ -28,7 +31,7 @@ module.exports = (sequelize) => {
     },
 
     createdAt: {
-      type: Sequelize.DATE,
+      type: Sequelize.DATE(3),
       allowNull: false,
     },
     updatedAt: {

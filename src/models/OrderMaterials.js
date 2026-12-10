@@ -1,4 +1,5 @@
 const { Sequelize } = require("sequelize");
+const money = require("./money");
 
 module.exports = (sequelize) => {
   const OrderMaterials = sequelize.define("OrderMaterials", {
@@ -13,7 +14,7 @@ module.exports = (sequelize) => {
     },
     warehouseId: { type: Sequelize.CHAR(36), allowNull: true },
     name: Sequelize.STRING,
-    price: Sequelize.STRING,
+    price: money("price"),
     length: {
       type: Sequelize.FLOAT,
       allowNull: true,

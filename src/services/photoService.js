@@ -1,7 +1,7 @@
 // services/photoService.js
 const { models } = require("../models/index");
 const { OrderPhotoLinks } = models;
-const s3 = require("../s3Config");
+const { s3 } = require("../s3Config");
 
 const handleOrderPhotos = async (allPhotos, parentId, transaction) => {
   if (!parentId) {

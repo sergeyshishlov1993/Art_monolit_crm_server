@@ -4,7 +4,7 @@ const path = require("path");
 const { randomUUID } = require("crypto");
 require("dotenv").config();
 
-const s3 = require("./s3Config");
+const { s3Public, fileUrl: s3FileUrl } = require("./s3Config");
 const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
 
 const app = express();
@@ -27,10 +27,8 @@ app.use("/materials", authenticate, can("materials"), require("./routes/material
 app.use("/orders", authenticate, perm(["orders", "can_write_orders"], ["can_write_orders"]), require("./routes/orderRoutes"));
 // Список магазинов нужен страницам заказов и просчётов; остальное в /owner — только владельцу.
 app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req.path === "/stores" ? next() : ownerOnly(req, res, next)), require("./routes/owner"));
-// Перевод просчёта в заказ делает тот, кто пишет заказы.
-app.use("/pre-orders", authenticate, (req, res, next) =>
-  can("calculation", ...(req.method === "GET" || req.path.startsWith("/update-preorder-status") ? ["can_write_orders"] : []))(req, res, next),
-  require("./routes/preOrdersCalc"));
+// Просчёты читает и тот, кто пишет заказы (перевод просчёта идёт через /orders/create).
+app.use("/pre-orders", authenticate, perm(["calculation", "can_write_orders"], ["calculation"]), require("./routes/preOrdersCalc"));
 // Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
 app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./routes/warehouse"));
 
@@ -39,18 +37,19 @@ app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(as
   if (!fileName) return res.status(400).json({ error: "fileName обязателен" });
 
   const fileKey = `uploads/${randomUUID()}${path.extname(fileName).toLowerCase()}`;
-  const presignedUrl = await s3.getSignedUrlPromise("putObject", {
+  const presignedUrl = await s3Public.getSignedUrlPromise("putObject", {
     Bucket: process.env.S3_BUCKET_NAME,
     Key: fileKey,
     Expires: 300,
   });
-  const fileUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/${fileKey}`;
-  res.json({ presignedUrl, fileUrl, fileKey });
+  res.json({ presignedUrl, fileUrl: s3FileUrl(fileKey), fileKey });
 }));
 
 app.use((req, res) => res.status(404).json({ message: "Не найдено" }));
 // Детали ошибки — только в лог, клиенту не отдаём.
 app.use((err, req, res, next) => {
+  // Неверные данные (например, не число в денежном поле) — ошибка клиента, а не сервера
+  if (err.name === "SequelizeValidationError") return res.status(400).json({ message: err.errors.map((e) => e.message).join("; ") });
   console.error(err);
   res.status(500).json({ message: "Ошибка сервера" });
 });

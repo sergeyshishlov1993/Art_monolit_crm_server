@@ -47,6 +47,21 @@ test("заказ в 01:00 по Киеву попадает в свой день"
   assert.equal(prev.body.totalOrders, 0);
 });
 
+test("список и итоги одновременно учитывают поиск, источник и статус", async () => {
+  for (const [first_name, source, status, totalPrice] of [
+    ["Ирина", "Google", "layout", 200],
+    ["Ирина", "Google", "new", 400],
+    ["Ирина", "Instagram", "layout", 500],
+    ["Ольга", "Google", "layout", 600],
+  ]) await models.Orders.create({ order_number: `filter-${totalPrice}`, first_name, source, status, totalPrice });
+
+  const query = "?" + new URLSearchParams({ search: "Ирина", source: "Google", status: "layout" });
+  const list = await api.request("GET", `/orders${query}`, { token });
+  const totals = await api.request("GET", `/orders/calc-orders${query}`, { token });
+  assert.deepEqual(list.body.orders.map((order) => order.order_number), ["filter-200"]);
+  assert.deepEqual(totals.body, { totalOrders: 1, totalSum: 200 });
+});
+
 test("последняя страница предзаказов без повторов", async () => {
   await models.PreOrders.destroy({ where: {} });
   for (let i = 0; i < 15; i++) await models.PreOrders.create({ name: `П${i}`, isDraft: true });
