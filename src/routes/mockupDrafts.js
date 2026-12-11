@@ -55,7 +55,7 @@ router.post("/visualize", wrap(async (req, res) => {
     plotKey: plotKey || null,
     accessories: accessories.map((a) => ({ name: a.name.slice(0, 100), url: a.url })),
     prompt: String(prompt ?? "").slice(0, 1000).trim(),
-  });
+  }, req.currentUser.id);
   res.json({ id });
 }));
 

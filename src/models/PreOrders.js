@@ -19,6 +19,7 @@ module.exports = (sequelize) => {
     source: Sequelize.STRING,
     isDraft: Sequelize.BOOLEAN,
     isPublic: Sequelize.BOOLEAN,
+    managerId: Sequelize.CHAR(36), // кто создал просчёт
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

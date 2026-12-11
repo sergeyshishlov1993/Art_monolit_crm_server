@@ -104,7 +104,7 @@ router.get("/:id", wrap(async (req, res) => {
 
 router.post("/create-preorder", wrap(async (req, res) => {
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
-  const preOrderData = scoped(req) ? { ...req.body.preOrderData, storeAddress: scoped(req) } : req.body.preOrderData;
+  const preOrderData = { ...req.body.preOrderData, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
   const preOrder = await sequelize.transaction(async (transaction) => {
     const preOrder = await PreOrders.create(preOrderData, { transaction });
@@ -120,7 +120,9 @@ router.post("/create-preorder", wrap(async (req, res) => {
 router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
-  const preOrderData = scoped(req) ? { ...req.body.preOrderData, storeAddress: scoped(req) } : req.body.preOrderData;
+  // Менеджер просчёта при правке не меняется.
+  const { managerId, ...body } = req.body.preOrderData ?? {};
+  const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
 
   const preOrder = await PreOrders.findByPk(id);
   if (!inStore(req, preOrder)) return notFound(res);

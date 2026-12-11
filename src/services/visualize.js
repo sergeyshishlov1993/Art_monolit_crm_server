@@ -1,6 +1,8 @@
 const { randomUUID } = require("crypto");
 const { s3 } = require("../s3Config");
 const { deleteFileFromS3 } = require("./photoService");
+const { getSetting } = require("./settings");
+const { models } = require("../models");
 
 // Визуализация памятника на кладбище через OpenAI — картинка «для вдохновения», не макет.
 // Генерация идёт ~30–60 с, а nginx рвёт запрос через 60 с, поэтому: запустили → вернули id → клиент спрашивает статус.
@@ -11,6 +13,7 @@ const JOB_TTL = 10 * 60 * 1000;
 // Картинки аксессуаров — только из каталога сайта.
 const SITE_IMAGES = "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/";
 
+// Мастер-промт (сцена, погода, размеры) — стандартный; владелец может заменить его в «Настройках».
 const BASE_PROMPT = [
   "Photorealistic photo for a client: the granite memorial from the first image installed on a grave at a cemetery.",
   "Keep the memorial exactly as in the first image: shape, proportions, stone colour, portrait, engraved text and ornaments. Do not add or change any text.",
@@ -22,7 +25,7 @@ const BASE_PROMPT = [
 function buildPrompt({ hasPlot, accessories, prompt }) {
   let index = hasPlot ? 3 : 2;
   return [
-    BASE_PROMPT,
+    getSetting("ai.masterPrompt") || BASE_PROMPT,
     hasPlot
       ? "Place it on the grave plot from the second image and keep that surrounding."
       : "Neat cemetery surroundings: green grass, tidy neighbouring graves, trees in the background.",
@@ -61,16 +64,32 @@ async function generate({ mockupKey, plotKey, accessories, prompt }) {
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error?.message ?? `OpenAI ответил ${response.status}`);
-  return `data:image/png;base64,${body.data[0].b64_json}`;
+  return { image: `data:image/png;base64,${body.data[0].b64_json}`, usage: body.usage };
+}
+
+// Цены gpt-image-2, $ за 1M токенов (developers.openai.com/api/docs/pricing): текст на входе, картинки на входе, выход.
+const PRICE = { text: 5, image: 8, output: 30 };
+function costOf(usage = {}) {
+  const { text_tokens = 0, image_tokens = 0 } = usage.input_tokens_details ?? {};
+  return (text_tokens * PRICE.text + image_tokens * PRICE.image + (usage.output_tokens ?? 0) * PRICE.output) / 1e6;
 }
 
 // Запускает генерацию, возвращает id задачи. Временные файлы (макет, фото участка) удаляются после.
-function startVisualization(input) {
+// Удачная генерация записывается в расход ИИ того, кто её запустил.
+function startVisualization(input, userId) {
   const id = randomUUID();
   jobs.set(id, { status: "pending" });
   setTimeout(() => jobs.delete(id), JOB_TTL).unref();
   generate(input)
-    .then((image) => jobs.set(id, { status: "done", image }))
+    .then(({ image, usage }) => {
+      jobs.set(id, { status: "done", image });
+      models.AiUsage.create({
+        userId,
+        inputTokens: usage?.input_tokens ?? 0,
+        outputTokens: usage?.output_tokens ?? 0,
+        costUsd: costOf(usage).toFixed(4),
+      }).catch((error) => console.error("Расход ИИ не записан:", error));
+    })
     .catch((error) => {
       console.error("Ошибка визуализации:", error);
       jobs.set(id, { status: "error", message: error.message });
@@ -81,4 +100,4 @@ function startVisualization(input) {
 
 const visualizationJob = (id) => jobs.get(id);
 
-module.exports = { startVisualization, visualizationJob, buildPrompt, SITE_IMAGES };
+module.exports = { startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT, SITE_IMAGES };

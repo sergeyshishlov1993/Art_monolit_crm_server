@@ -6,6 +6,9 @@ const { wrap } = require("../middleware/auth");
 
 const router = express.Router();
 
+router.use("/settings", require("./settings"));
+router.use("/analytics", require("./analytics"));
+
 router.get("/users", wrap(async (req, res) => {
   const users = await User.findAll({ include: { model: Role, include: { model: Permission } } });
 

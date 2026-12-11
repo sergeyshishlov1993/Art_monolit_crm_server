@@ -46,7 +46,8 @@ router.get("/:id", wrap(async (req, res) => {
 
 router.post("/create", upload.array("photos"), wrap(async (req, res) => {
   const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos, preOrderId } = req.body;
-  const orderData = scoped(req) ? { ...req.body.orderData, storeAddress: scoped(req) } : req.body.orderData;
+  // Менеджера ставит сервер: кто создал (из просчёта — автор просчёта, см. createOrder).
+  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
   if (preOrderId && scoped(req) && !inStore(req, await models.PreOrders.findByPk(preOrderId))) {
     return res.status(404).json({ message: "Просчёт не найден" });
   }

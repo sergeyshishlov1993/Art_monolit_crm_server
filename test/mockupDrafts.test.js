@@ -113,10 +113,11 @@ test("быстрые фразы: общие для всех, без дублей
   assert.notEqual(template.id, id); // шаблон с тем же текстом — отдельная запись
 
   const list = (await api.request("GET", "/mockup-drafts/prompts", { token: other })).body.prompts;
-  assert.deepEqual(
-    list.filter((p) => [id, template.id].includes(p.id)).map((p) => [p.title, p.text, p.mine]),
-    [[null, "плитка вокруг", false], ["Стандарт", "плитка вокруг", false]],
-  );
+  const pick = (key) => list.find((p) => p.id === key);
+  assert.deepEqual([pick(id), pick(template.id)].map((p) => [p.title, p.text, p.mine]), [
+    [null, "плитка вокруг", false],
+    ["Стандарт", "плитка вокруг", false],
+  ]);
   assert.equal((await api.request("DELETE", `/mockup-drafts/prompts/${id}`, { token: other })).status, 404);
   assert.equal((await api.request("DELETE", `/mockup-drafts/prompts/${id}`, { token: manager })).status, 200);
 });

@@ -50,6 +50,8 @@ async function createOrder(
           : { success: false, status: 404, message: "Просчёт не найден" };
       }
       await preOrder.update({ isDraft: false, isPublic: true }, { transaction });
+      // Продажа засчитывается автору просчёта.
+      if (preOrder.managerId) orderData = { ...orderData, managerId: preOrder.managerId };
     }
 
     const prefix = orderData.storeAddress ? orderData.storeAddress.slice(0, 2).toLowerCase() : "xx";

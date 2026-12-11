@@ -23,6 +23,7 @@ module.exports = (sequelize) => {
     storeAddress: Sequelize.STRING,
     isPublic: Sequelize.BOOLEAN,
     preOrderId: Sequelize.CHAR(36),
+    managerId: Sequelize.CHAR(36), // кому засчитана продажа: автор просчёта или кто создал заказ
     archivedAt: Sequelize.DATE,
 
     order_number: {

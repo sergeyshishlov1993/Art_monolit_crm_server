@@ -59,6 +59,9 @@ app.use((err, req, res, next) => {
 
 if (require.main === module) {
   const appPort = process.env.APP_PORT || 8000;
+  const settings = require("./services/settings");
+  // Боты стартуют с токенами из «Настроек» (или .env); БД недоступна — только .env.
+  settings.loadSettings().catch((error) => console.error("Настройки не загружены:", error.message)).then(settings.applySettings);
   app.listen(appPort, () => console.log(`Приложение запущено на http://localhost:${appPort}`));
 }
 
