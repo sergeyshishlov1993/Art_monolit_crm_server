@@ -7,4 +7,5 @@ module.exports = (sequelize) =>
     userId: { type: Sequelize.CHAR(36), allowNull: false },
     name: { type: Sequelize.STRING(255), allowNull: false, validate: { notEmpty: true } },
     data: { type: Sequelize.JSON, allowNull: false },
+    preOrderId: { type: Sequelize.CHAR(36), allowNull: true }, // предварительный макет просчёта
   });

@@ -4,24 +4,39 @@ const { Router } = require("express");
 const { models } = require("../models");
 const { s3Public, fileUrl } = require("../s3Config");
 const { wrap } = require("../middleware/auth");
+const { deleteFileFromS3 } = require("../services/photoService");
 
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
+// Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
 const router = Router();
 const { MockupDrafts, User } = models;
 const mine = (req) => (req.currentUser.isOwner ? {} : { userId: req.currentUser.id });
 const fields = ["name", "data"];
+// Удалять можно только файлы конструктора, не фото заказов.
+const MOCKUP_KEY = /^mockups\/[0-9a-f-]{36}\.[a-z]+$/;
+const keyOf = (url) => String(url ?? "").match(/mockups\/[0-9a-f-]{36}\.[a-z]+$/)?.[0];
 
 router.get("/", wrap(async (req, res) => {
+  const preOrderId = req.query.preOrderId ? String(req.query.preOrderId) : null;
   const drafts = await MockupDrafts.findAll({
-    where: mine(req),
-    attributes: ["id", "name", "data", "updatedAt"],
+    where: preOrderId ? { preOrderId } : mine(req),
+    attributes: ["id", "userId", "name", "data", "updatedAt"],
     include: { model: User, as: "author", attributes: ["name"] },
     order: [["updatedAt", "DESC"]],
     limit: 200,
   });
-  // В списке хватает картинки памятника — весь макет отдаём при открытии.
+  // Обычный список: хватает картинки памятника, весь макет отдаём при открытии.
+  // Макеты просчёта — их немного, отдаём целиком: по ним рисуется превью и скачиваются фото.
   res.json({
-    drafts: drafts.map((d) => ({ id: d.id, name: d.name, previewUrl: d.data?.product?.url ?? null, author: d.author?.name ?? null, updatedAt: d.updatedAt })),
+    drafts: drafts.map((d) => ({
+      id: d.id,
+      name: d.name,
+      previewUrl: d.data?.product?.url ?? null,
+      author: d.author?.name ?? null,
+      updatedAt: d.updatedAt,
+      mine: d.userId === req.currentUser.id || req.currentUser.isOwner,
+      ...(preOrderId && { data: d.data }),
+    })),
   });
 }));
 
@@ -32,7 +47,7 @@ router.get("/:id", wrap(async (req, res) => {
 }));
 
 router.post("/", wrap(async (req, res) => {
-  const draft = await MockupDrafts.create({ ...req.body.draft, userId: req.currentUser.id }, { fields: [...fields, "userId"] });
+  const draft = await MockupDrafts.create({ ...req.body.draft, userId: req.currentUser.id }, { fields: [...fields, "userId", "preOrderId"] });
   res.json({ draft: { id: draft.id, updatedAt: draft.updatedAt } });
 }));
 
@@ -43,10 +58,20 @@ router.put("/:id", wrap(async (req, res) => {
   res.json({ draft: { id: draft.id, updatedAt: draft.updatedAt } });
 }));
 
-// ponytail: фото черновика в S3 не удаляем — чистка не стоит отдельного кода.
+// Фото убрали с макета — файл из хранилища. Ключ — случайный uuid, чужой не угадать.
+router.delete("/photo", wrap(async (req, res) => {
+  const key = String(req.query.key ?? "");
+  if (!MOCKUP_KEY.test(key)) return res.status(400).json({ message: "Это не фото конструктора" });
+  await deleteFileFromS3(key);
+  res.json({ message: "Фото удалено" });
+}));
+
+// Черновик удаляется вместе со своими фото в хранилище.
 router.delete("/:id", wrap(async (req, res) => {
-  const count = await MockupDrafts.destroy({ where: { ...mine(req), id: req.params.id } });
-  if (!count) return res.status(404).json({ message: "Черновик не найден" });
+  const draft = await MockupDrafts.findOne({ where: { ...mine(req), id: req.params.id } });
+  if (!draft) return res.status(404).json({ message: "Черновик не найден" });
+  await draft.destroy();
+  await Promise.all((draft.data?.photos ?? []).map((p) => keyOf(p.url)).filter(Boolean).map(deleteFileFromS3));
   res.json({ message: "Черновик удалён" });
 }));
 

@@ -2,6 +2,14 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { startServer } = require("./helpers");
 const { models } = require("../src/models");
+const { s3 } = require("../src/s3Config");
+
+// S3 в тестах выключен — подменяем удаление, чтобы видеть, какие файлы сервер пытался удалить.
+let deletedKeys = [];
+s3.deleteObject = ({ Key }) => {
+  deletedKeys.push(Key);
+  return { promise: async () => {} };
+};
 
 let api, owner, manager, other;
 const draft = { name: "Шевченко · Пам`ятник 151", data: { product: { url: "https://x/p.webp" }, texts: [], photos: [] } };
@@ -20,7 +28,10 @@ before(async () => {
   other = await userWith(["can_write_orders"]);
 });
 after(() => api.stop());
-beforeEach(() => models.MockupDrafts.destroy({ where: {} }));
+beforeEach(async () => {
+  deletedKeys = [];
+  await models.MockupDrafts.destroy({ where: {} });
+});
 
 test("черновик: создать, обновить, открыть, удалить", async () => {
   const { id } = (await api.request("POST", "/mockup-drafts", { token: manager, body: { draft } })).body.draft;
@@ -46,4 +57,27 @@ test("черновик: чужой не видно и не изменить, в�
 test("черновик: без названия не сохраняется", async () => {
   const res = await api.request("POST", "/mockup-drafts", { token: manager, body: { draft: { ...draft, name: "" } } });
   assert.equal(res.status, 400);
+});
+
+test("фото конструктора: удаляется из хранилища, чужие файлы — нет; черновик уходит вместе с фото", async () => {
+  const key = "mockups/0b6f1f2e-6a8c-4f7e-9a51-3d2c1b0a9f8e.jpg";
+  assert.equal((await api.request("DELETE", `/mockup-drafts/photo?key=${key}`, { token: manager })).status, 200);
+  assert.equal((await api.request("DELETE", "/mockup-drafts/photo?key=uploads/order.jpg", { token: manager })).status, 400);
+  assert.deepEqual(deletedKeys, [key]);
+
+  deletedKeys = [];
+  const data = { ...draft.data, photos: [{ url: `https://bucket.s3.amazonaws.com/${key}` }] };
+  const { id } = (await api.request("POST", "/mockup-drafts", { token: manager, body: { draft: { ...draft, data } } })).body.draft;
+  assert.equal((await api.request("DELETE", `/mockup-drafts/${id}`, { token: manager })).status, 200);
+  assert.deepEqual(deletedKeys, [key]);
+});
+
+test("предварительный макет просчёта: виден всем по preOrderId вместе с макетом, менять может только автор", async () => {
+  const preOrderId = "11111111-2222-3333-4444-555555555555";
+  const { id } = (await api.request("POST", "/mockup-drafts", { token: manager, body: { draft: { ...draft, preOrderId } } })).body.draft;
+  await api.request("POST", "/mockup-drafts", { token: manager, body: { draft } }); // обычный черновик — не в списке просчёта
+
+  const list = (await api.request("GET", `/mockup-drafts?preOrderId=${preOrderId}`, { token: other })).body.drafts;
+  assert.deepEqual(list.map((d) => [d.id, d.mine, d.data.product.url]), [[id, false, "https://x/p.webp"]]);
+  assert.equal((await api.request("PUT", `/mockup-drafts/${id}`, { token: other, body: { draft: { name: "x" } } })).status, 404);
 });
