@@ -1,0 +1,167 @@
+const { Router } = require("express");
+
+// Документация API для экрана «Документация» → «Разработчику».
+// test/docs.test.js сверяет её с кодом: каждый маршрут описан, лишних нет, права совпадают.
+// access: "public" — без входа; "auth" — любой вошедший; "owner" — только владелец; массив — хватит любого из прав (владельцу — всегда).
+
+const PERMISSIONS = [
+  { key: "orders", label: "Заказы", gives: "Список, просмотр и архив заказов, конструктор памятника." },
+  { key: "can_write_orders", label: "Может вносить заказы", gives: "Создание и правка заказов, оплаты, статусы, ссылка для клиента, перевод просчёта в заказ." },
+  { key: "can_delete_orders", label: "Архивация и отмена заказов", gives: "Перенос в архив, восстановление и отмена заказа (вместе с правом записи заказов)." },
+  { key: "calculation", label: "Просчет", gives: "Просчёты: создание, правка, отказ, «Перезвонить»." },
+  { key: "warehouse", label: "Склад", gives: "Правка склада. Читают склад и те, у кого есть заказы или просчёт." },
+  { key: "arrival", label: "Приход", gives: "Приход и перенос его на склад." },
+  { key: "defective", label: "Брак", gives: "Брак: количество и списание." },
+  { key: "materials", label: "Расходники", gives: "Заказ материалов и перенос в приход." },
+  { key: "docs_dev", label: "Документация разработчика", gives: "Раздел «Разработчику» на экране «Документация» и GET /docs/api." },
+];
+
+const SCHEMA = [
+  {
+    title: "Роли и права",
+    text: [
+      "Таблицы: Users ↔ UserRoles ↔ Roles ↔ RolePermissions ↔ Permissions. Права пользователя — объединение прав всех его ролей.",
+      "Users.isOwner = true — владелец: проходит любую проверку прав и один видит разделы «Владелец», «Аналитика», «Настройки».",
+      "Роли собирает владелец на экране «Владелец» → «Роли и разрешения». Ключи прав заданы миграциями и сидом, новые добавляются только миграцией.",
+      "Права читаются из БД на каждый запрос (middleware/auth.js → can), поэтому смена роли действует сразу, без перелогина.",
+    ],
+  },
+  {
+    title: "Проверка прав в коде",
+    text: [
+      "Бэк: src/index.js вешает на каждый раздел authenticate + can(...ключи) или perm(чтение, запись): GET проверяет первый список, остальные методы — второй.",
+      "ownerOnly = can() без ключей — пускает только владельца. Внутри роутов отдельные действия проверяют hasPermission (например, отмена и архив — can_delete_orders).",
+      "Фронт: router/index.ts (meta.requiresPermission, meta.ownerOnly) и меню AppSidebar.vue по usePermissionStore.hasPermission. Это только скрывает экраны — защищает бэк.",
+    ],
+  },
+  {
+    title: "Магазин пользователя",
+    text: [
+      "Users.address — магазин сотрудника. Пусто или «Все магазины» — видит все магазины; владелец — всегда все (storeOf в middleware/auth.js).",
+      "С магазином сотрудник видит и меняет только заказы и просчёты своего магазина; чужой заказ отвечает 404, как несуществующий. Новый заказ получает его магазин автоматически.",
+    ],
+  },
+  {
+    title: "Вход и запросы",
+    text: [
+      "POST /auth/login отдаёт accessToken (1 час), refreshToken (7 дней) и ключи прав. Каждый запрос — заголовок Authorization: Bearer <accessToken>.",
+      "401 — токен истёк или пользователь удалён: фронт обновляет токен через /auth/refresh или разлогинивает. 403 — не хватает прав.",
+      "Ошибки приходят как { message } или { error }. Неверные данные модели — 400 с текстом, всё непредвиденное — 500 «Ошибка сервера» (детали только в логе pm2).",
+      "Деньги — DECIMAL(12,2). Orders.prepayment — сумма оплат, pay — остаток. Даты в фильтрах — дни по Киеву (ГГГГ-ММ-ДД).",
+    ],
+  },
+];
+
+const ORDER_BODY = "orderData — поля заказа (first_name, second_name, phone, name, address, comment, totalPrice, sale, source, storeAddress, siteUrl); orderDeads — усопшие (deadName, deadSecondName, deadSurName, deadDateDeath); orderMaterials — камень (warehouseId, name, размеры, price, quantity); orderWorks, orderServices — работы и услуги; rowsPhotos — { carvings, artistic, mockups } с fileKey/url загруженных фото.";
+const ORDERS_READ = ["orders", "can_write_orders"];
+const ORDERS_WRITE = ["can_write_orders"];
+const CALC_READ = ["calculation", "can_write_orders"];
+const STOCK_READ = ["warehouse", "orders", "can_write_orders", "calculation"];
+const DRAFTS = ["orders", "can_write_orders", "calculation"];
+
+const ENDPOINTS = [
+  // Сервис
+  { group: "Сервис", method: "GET", path: "/", access: "public", about: "Проверка, что сервер отвечает.", returns: "Текст «Привет, мир!»." },
+  { group: "Сервис", method: "GET", path: "/health", access: "public", about: "Проверка после выкладки.", returns: "{ status: \"ok\" }" },
+
+  // Вход
+  { group: "Вход", method: "POST", path: "/auth/login", access: "public", body: "{ name, password }", about: "Вход. 10 неудачных попыток — блок на 15 минут (429).", returns: "{ accessToken, refreshToken, permissions: ключи прав, user }" },
+  { group: "Вход", method: "POST", path: "/auth/logout", access: "public", body: "{ refreshToken }", about: "Выход: удаляет refresh-токен.", returns: "{ message }" },
+  { group: "Вход", method: "POST", path: "/auth/refresh", access: "public", body: "{ refreshToken }", about: "Новый accessToken по refresh-токену; просрочен — 401.", returns: "{ accessToken }" },
+  { group: "Вход", method: "GET", path: "/auth/me", access: "auth", about: "Текущий пользователь (без пароля).", returns: "Пользователь" },
+
+  // Клиент и колокольчик
+  { group: "Страница клиента", method: "GET", path: "/public/orders/:token", access: "public", params: "token — из ссылки для клиента", about: "Данные страницы статуса заказа. Отмечает, что клиент открыл ссылку (уведомление менеджеру).", returns: "{ orderNumber, name, createdAt, status, statusLabel, stages, mockups, storeAddress, productUrl, phone, site, telegramBot }" },
+  { group: "Колокольчик", method: "GET", path: "/notifications", access: "auth", about: "Последние 30 уведомлений текущего пользователя.", returns: "{ items, unread }" },
+  { group: "Колокольчик", method: "PUT", path: "/notifications/read", access: "auth", body: "{ ids? } — без ids прочитать все", about: "Отметить прочитанными.", returns: "{ message }" },
+
+  // Заказы
+  { group: "Заказы", method: "GET", path: "/orders", access: ORDERS_READ, query: "page, per_page, status, source, search (номер, телефон, имя), startDate + endDate, storeAddress, archived=true", about: "Список заказов с позициями и фото. Сотрудник с магазином видит только свой.", returns: "{ orders, totalOrders, currentPage, perPage, totalPages }" },
+  { group: "Заказы", method: "GET", path: "/orders/calc-orders", access: ORDERS_READ, query: "те же фильтры, что у списка", about: "Итоги по фильтру.", returns: "{ totalOrders, totalSum }" },
+  { group: "Заказы", method: "GET", path: "/orders/:id", access: ORDERS_READ, params: "id заказа", about: "Заказ целиком.", returns: "{ order }" },
+  { group: "Заказы", method: "POST", path: "/orders/create", access: ORDERS_WRITE, body: `${ORDER_BODY} preOrderId — перевод просчёта в заказ (повтор вернёт тот же заказ).`, about: "Создать заказ. Менеджер — автор, магазин — магазин сотрудника. Списывает камень со склада, недостачу пишет в «Расходники». Уведомляет магазин о новом заказе.", returns: "{ order }" },
+  { group: "Заказы", method: "PUT", path: "/orders/update/:id", access: ORDERS_WRITE, params: "id заказа", body: ORDER_BODY, about: "Сохранить заказ: пересчитывает склад по разнице материалов, пишет изменения в историю.", returns: "{ order }" },
+  { group: "Заказы", method: "PUT", path: "/orders/change-status-order", access: ORDERS_WRITE, body: "{ orderId, statuses: массив ключей статусов, name }", about: "Сменить статус; главный — последний в массиве. «cancelled» требует can_delete_orders и возвращает камень на склад. Архивный и отменённый менять нельзя (409).", returns: "{ newStatus }" },
+  { group: "Заказы", method: "POST", path: "/orders/:id/payments", access: ORDERS_WRITE, params: "id заказа", body: "{ amount, method?: cash | card | invoice, paidAt? }", about: "Добавить оплату. Больше остатка или отменённый заказ — 409.", returns: "{ prepayment, pay, paidAt, OrderPayments }" },
+  { group: "Заказы", method: "DELETE", path: "/orders/:id/payments/:paymentId", access: ORDERS_WRITE, params: "id заказа, paymentId", about: "Удалить оплату.", returns: "{ prepayment, pay, paidAt, OrderPayments }" },
+  { group: "Заказы", method: "GET", path: "/orders/:id/log", access: ORDERS_READ, params: "id заказа", about: "История заказа, до 200 записей, новые сверху.", returns: "{ items: [{ id, text, createdAt, user }] }" },
+  { group: "Заказы", method: "POST", path: "/orders/:id/public-link", access: ORDERS_WRITE, params: "id заказа", about: "Ссылка для клиента: создаёт токен один раз, дальше отдаёт тот же.", returns: "{ token }" },
+  { group: "Заказы", method: "DELETE", path: "/orders/delete-from-s3", access: ORDERS_WRITE, query: "fileKey — uploads/…", about: "Удалить фото, загруженное, но не сохранённое в заказе. Сохранённые — 400.", returns: "{ message }" },
+  { group: "Заказы", method: "PUT", path: "/orders/archive/:orderId", access: ORDERS_WRITE, params: "orderId", about: "В архив. Нужно ещё can_delete_orders.", returns: "{ success, message }" },
+  { group: "Заказы", method: "PUT", path: "/orders/restore/:orderId", access: ORDERS_WRITE, params: "orderId", about: "Из архива. Нужно ещё can_delete_orders. Нет позиции склада — 409.", returns: "{ success, message }" },
+  { group: "Заказы", method: "DELETE", path: "/orders/remove-order/:orderId", access: ORDERS_WRITE, params: "orderId", about: "Старый адрес архивации — делает то же, что /orders/archive.", returns: "{ success, message }" },
+  { group: "Заказы", method: "POST", path: "/api/s3-presigned-url", access: ORDERS_WRITE, body: "{ fileName }", about: "Ссылка для загрузки фото заказа прямо в S3 (5 минут).", returns: "{ presignedUrl, fileUrl, fileKey }" },
+
+  // Просчёты
+  { group: "Просчёты", method: "GET", path: "/pre-orders", access: CALC_READ, query: "page, per_page, status (isDraft | isPublic), search, startDate + endDate, storeAddress", about: "Список просчётов. Сотрудник с магазином видит только свой.", returns: "{ orders, totalOrders, currentPage, perPage, totalPages }" },
+  { group: "Просчёты", method: "GET", path: "/pre-orders/reject-reasons", access: CALC_READ, about: "Причины отказа из «Настроек».", returns: "{ reasons }" },
+  { group: "Просчёты", method: "GET", path: "/pre-orders/:id", access: CALC_READ, params: "id просчёта", about: "Просчёт с позициями.", returns: "{ order }" },
+  { group: "Просчёты", method: "POST", path: "/pre-orders/create-preorder", access: ["calculation"], body: "preOrderData — поля просчёта (first_name, second_name, phone, name, address, comment, storeAddress, totalPrice, source, isDraft); preOrderMaterials, preOrderServices, preOrderWorks", about: "Создать просчёт. Поля отказа и «Перезвонить» из тела игнорируются.", returns: "{ preOrder }" },
+  { group: "Просчёты", method: "PUT", path: "/pre-orders/update-preorder/:id", access: ["calculation"], params: "id просчёта", body: "как при создании", about: "Сохранить просчёт; позиции заменяются целиком.", returns: "{ preOrder }" },
+  { group: "Просчёты", method: "PUT", path: "/pre-orders/reject/:id", access: ["calculation"], params: "id просчёта", body: "{ reason, comment? } — пустая причина снимает отказ", about: "Отказ клиента. Уже ставший заказом — 409.", returns: "{ rejectedAt, rejectReason, rejectComment }" },
+  { group: "Просчёты", method: "PUT", path: "/pre-orders/callback/:id", access: ["calculation"], params: "id просчёта", body: "{ at: дата-время | null }", about: "«Перезвонить»: в это время уведомление получит тот, кто поставил. null — снять.", returns: "{ callbackAt }" },
+  { group: "Просчёты", method: "DELETE", path: "/pre-orders/remove-order/:orderId", access: ["calculation"], params: "orderId — id просчёта", about: "Удалить просчёт с позициями.", returns: "{ message }" },
+
+  // Конструктор
+  { group: "Конструктор", method: "GET", path: "/mockup-variants/site", access: ORDERS_READ, query: "category (single | double | complex | military | cross | accessories), search, page", about: "Каталог памятников и аксессуаров с сайта, по 24. Сайт недоступен — 502.", returns: "{ products, hasMore }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-drafts", access: DRAFTS, query: "preOrderId? — макеты просчёта (с данными), иначе свои черновики", about: "Черновики макетов, до 200.", returns: "{ drafts: [{ id, name, previewUrl, author, updatedAt, mine, data? }] }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", about: "Свой черновик (владельцу — любой).", returns: "{ draft }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts", access: DRAFTS, body: "{ draft: { name, data, preOrderId? } }", about: "Сохранить новый черновик.", returns: "{ draft: { id, updatedAt } }" },
+  { group: "Конструктор", method: "PUT", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", body: "{ draft: { name?, data? } }", about: "Обновить свой черновик.", returns: "{ draft: { id, updatedAt } }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", about: "Удалить свой черновик и его фото.", returns: "{ message }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/upload-url", access: DRAFTS, body: "{ fileName } — картинка", about: "Ссылка для загрузки фото макета или участка в S3 (mockups/…).", returns: "{ presignedUrl, fileUrl, fileKey }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/photo", access: DRAFTS, query: "key — mockups/…", about: "Удалить загруженное фото конструктора.", returns: "{ message }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/visualize", access: DRAFTS, body: "{ mockupKey, plotKey?, accessories?: до 8 [{ name, url }] с сайта, prompt? }", about: "Запустить ИИ-фото на кладбище (OpenAI). Нет ключа — 503.", returns: "{ id } — опрашивать /mockup-drafts/visualize/:id" },
+  { group: "Конструктор", method: "GET", path: "/mockup-drafts/visualize/:id", access: DRAFTS, params: "id генерации", about: "Состояние ИИ-фото; результат хранится 10 минут, потом 404.", returns: "{ status: pending } | { status: done, image } | { status: error, message }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-drafts/prompts", access: DRAFTS, about: "Быстрые фразы для ИИ-фото, общие для всех.", returns: "{ prompts: [{ id, title, text, mine }] }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/prompts", access: DRAFTS, body: "{ text, title? }", about: "Сохранить фразу.", returns: "{ prompt }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/prompts/:id", access: DRAFTS, params: "id фразы", about: "Удалить свою фразу (владельцу — любую).", returns: "{ message }" },
+
+  // Склад
+  { group: "Склад", method: "GET", path: "/warehouse", access: STOCK_READ, query: "search — слова по названию и размерам", about: "Остатки склада.", returns: "{ warehouse }" },
+  { group: "Склад", method: "POST", path: "/warehouse/create", access: ["warehouse"], body: "{ item: { name, length, width, thickness, weight, price, earnings, quantity } }", about: "Добавить позицию.", returns: "{ item }" },
+  { group: "Склад", method: "PUT", path: "/warehouse/update/:id", access: ["warehouse"], params: "id позиции", body: "{ item } — поля позиции; defective меняет запись брака", about: "Изменить позицию.", returns: "{ item }" },
+  { group: "Склад", method: "DELETE", path: "/warehouse/delete/:id", access: ["warehouse"], params: "id позиции", about: "Удалить позицию.", returns: "{ message }" },
+  { group: "Приход", method: "GET", path: "/arrival", access: ["arrival"], query: "search", about: "Приход.", returns: "{ arrival }" },
+  { group: "Приход", method: "POST", path: "/arrival/create", access: ["arrival"], body: "{ arrivalData }", about: "Добавить строку прихода.", returns: "{ materials }" },
+  { group: "Приход", method: "PUT", path: "/arrival/update/:id", access: ["arrival"], params: "id", body: "{ arrivalData }", about: "Изменить строку.", returns: "{ arrival }" },
+  { group: "Приход", method: "DELETE", path: "/arrival/delete/:id", access: ["arrival"], params: "id", about: "Удалить строку.", returns: "{ message }" },
+  { group: "Приход", method: "POST", path: "/arrival/transfer-to-warehouse", access: ["arrival"], about: "Весь приход — на склад (к той же позиции или новой), приход очищается.", returns: "{ message }" },
+  { group: "Приход", method: "DELETE", path: "/arrival/clear", access: ["arrival"], about: "Очистить приход.", returns: "{ message }" },
+  { group: "Брак", method: "GET", path: "/defective", access: ["defective"], query: "search", about: "Брак.", returns: "{ defective }" },
+  { group: "Брак", method: "PUT", path: "/defective/update-quantity/:id", access: ["defective"], params: "id записи брака", body: "{ quantity }", about: "Количество брака; склад пересчитывается.", returns: "{ warehouseItem }" },
+  { group: "Брак", method: "DELETE", path: "/defective/delete/:id", access: ["defective"], params: "id записи брака", about: "Списать брак: остаток склада не меняется, брак на складе обнуляется.", returns: "{ message }" },
+  { group: "Расходники", method: "GET", path: "/materials", access: ["materials"], query: "search", about: "Что заказать (в том числе недостача из заказов).", returns: "{ materials }" },
+  { group: "Расходники", method: "POST", path: "/materials/create", access: ["materials"], body: "{ materialsData }", about: "Добавить строку.", returns: "{ materials }" },
+  { group: "Расходники", method: "PUT", path: "/materials/update/:id", access: ["materials"], params: "id", body: "{ materialsData }", about: "Изменить строку.", returns: "{ material }" },
+  { group: "Расходники", method: "DELETE", path: "/materials/delete/:id", access: ["materials"], params: "id", about: "Удалить строку.", returns: "{ message }" },
+  { group: "Расходники", method: "POST", path: "/materials/transfer-to-arrival", access: ["materials"], about: "Перенести всё в приход.", returns: "{ message }" },
+  { group: "Расходники", method: "DELETE", path: "/materials/clear", access: ["materials"], about: "Очистить список.", returns: "{ message }" },
+
+  // Владелец
+  { group: "Владелец", method: "GET", path: "/owner/users", access: "owner", about: "Сотрудники с ролями и правами.", returns: "[{ id, name, address, createdAt, roles }]" },
+  { group: "Владелец", method: "POST", path: "/owner/create-user", access: "owner", body: "{ name, password, roleId?, address? }", about: "Добавить сотрудника.", returns: "{ user }" },
+  { group: "Владелец", method: "PUT", path: "/owner/update-user/:id", access: "owner", params: "id", body: "{ name?, password?, roleId?, address? }", about: "Изменить сотрудника.", returns: "{ user }" },
+  { group: "Владелец", method: "DELETE", path: "/owner/delete-user/:id", access: "owner", params: "id", about: "Удалить сотрудника.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/roles", access: "owner", about: "Роли с правами.", returns: "[{ id, name, createdAt, permissions }]" },
+  { group: "Владелец", method: "POST", path: "/owner/create-role-with-permissions", access: "owner", body: "{ name, permissionIds: ключи прав }", about: "Создать роль.", returns: "{ role }" },
+  { group: "Владелец", method: "PUT", path: "/owner/update-role-permissions", access: "owner", body: "{ roleId, permissionIds: ключи прав }", about: "Заменить права роли целиком.", returns: "{ role }" },
+  { group: "Владелец", method: "DELETE", path: "/owner/delete-role/:id", access: "owner", params: "id", about: "Удалить роль.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/stores", access: "auth", about: "Магазины — нужны всем страницам заказов и просчётов.", returns: "{ stores: [{ id, name, phone }] }" },
+  { group: "Владелец", method: "POST", path: "/owner/create-store", access: "owner", body: "{ name, phone? }", about: "Добавить магазин.", returns: "{ stores }" },
+  { group: "Владелец", method: "PUT", path: "/owner/update-store/:id", access: "owner", params: "id", body: "{ name?, phone? }", about: "Изменить магазин; phone — телефон для страницы клиента.", returns: "{ store }" },
+  { group: "Владелец", method: "DELETE", path: "/owner/delete-store/:id", access: "owner", params: "id", about: "Удалить магазин.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/settings", access: "owner", about: "Настройки (токены ботов — маской).", returns: "{ tokens, allowedChatIds, masterPrompt, defaultMasterPrompt, stuckDays, rejectReasons, clientPhone, clientSite }" },
+  { group: "Владелец", method: "PUT", path: "/owner/settings", access: "owner", body: "только меняемые: { tokens?, allowedChatIds?, masterPrompt?, stuckDays?, rejectReasons?, clientPhone?, clientSite? }", about: "Сохранить настройки. Новый токен бота проверяется в Telegram.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/analytics", access: "owner", query: "from, to — ГГГГ-ММ-ДД", about: "Аналитика за период.", returns: "{ totals, byMonth, byStore, bySource, byStatus, calculations, managers, stuck, stuckDays }" },
+  { group: "Владелец", method: "GET", path: "/owner/analytics/plan", access: "owner", query: "month — ГГГГ-ММ", about: "План продаж и факт по менеджерам и магазинам.", returns: "{ month, managers, stores }" },
+  { group: "Владелец", method: "PUT", path: "/owner/analytics/plan", access: "owner", body: "{ month, kind: manager | store, key, amount } — 0 или пусто убирает план", about: "Сохранить план.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/analytics/export", access: "owner", query: "from, to, type: orders | payments", about: "Выгрузка CSV для Excel.", returns: "Файл CSV" },
+
+  { group: "Документация", method: "GET", path: "/docs/api", access: ["docs_dev"], about: "Эта документация.", returns: "{ schema, permissions, endpoints }" },
+];
+
+const router = Router();
+router.get("/api", (req, res) => res.json({ schema: SCHEMA, permissions: PERMISSIONS, endpoints: ENDPOINTS }));
+
+module.exports = router;

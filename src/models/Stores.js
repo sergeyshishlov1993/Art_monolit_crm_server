@@ -8,6 +8,7 @@ module.exports = (sequelize) => {
       defaultValue: Sequelize.UUIDV4,
     },
     name: Sequelize.STRING,
+    phone: Sequelize.STRING(40), // для страницы клиента; пусто — общий номер из «Настроек»
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

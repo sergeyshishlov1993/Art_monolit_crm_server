@@ -42,14 +42,14 @@ async function notifyStuck() {
   return fresh.length;
 }
 
-// «Перезвонить» по просчёту: пришло время — колокольчик автору просчёта (один раз).
+// «Перезвонить» по просчёту: пришло время — колокольчик тому, кто поставил (старые записи — автору просчёта), один раз.
 async function remindCallbacks(now = new Date()) {
   const due = await models.PreOrders.findAll({
-    where: { callbackAt: { [Op.lte]: now }, callbackNotifiedAt: null, isDraft: true, managerId: { [Op.ne]: null } },
+    where: { callbackAt: { [Op.lte]: now }, callbackNotifiedAt: null, isDraft: true },
   });
   for (const p of due) {
     const who = [p.first_name, p.second_name, p.phone].filter(Boolean).join(" ");
-    await notify(p.managerId, { type: "callback", title: `Перезвонить: ${who || "клиент"} — ${p.name || "просчёт"}`, link: `/order-estimation?id=${p.id}&accountNumber=1&isCreated=false` });
+    await notify(p.callbackUserId ?? p.managerId, { type: "callback", title: `Перезвонить: ${who || "клиент"} — ${p.name || "просчёт"}`, link: `/order-estimation?id=${p.id}&accountNumber=1&isCreated=false` });
     await p.update({ callbackNotifiedAt: now });
   }
   return due.length;
@@ -69,16 +69,18 @@ async function sendStuckDigest(now = new Date()) {
   return true;
 }
 
-// Раз в 5 минут: напоминания «Перезвонить», застрявшие (колокольчик), утренняя сводка в бот.
+// «Перезвонить» — каждую минуту (звонок ко времени); застрявшие (колокольчик) и утренняя сводка в бот — раз в 5 минут.
 function startStuckDigest() {
   const run = (name, job) => job().catch((error) => console.error(`${name}:`, error.message));
-  const tick = () => {
-    run("Перезвонить", remindCallbacks);
+  const callbacks = () => run("Перезвонить", remindCallbacks);
+  const stuck = () => {
     run("Застрявшие", notifyStuck);
     run("Сводка застрявших заказов", sendStuckDigest);
   };
-  tick();
-  setInterval(tick, 5 * 60 * 1000).unref();
+  callbacks();
+  stuck();
+  setInterval(callbacks, 60 * 1000).unref();
+  setInterval(stuck, 5 * 60 * 1000).unref();
 }
 
 module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks };

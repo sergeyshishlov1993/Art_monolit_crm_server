@@ -134,8 +134,10 @@ router.get("/stores", wrap(async (req, res) => {
   res.status(200).json({ stores });
 }));
 
+const storePhone = (value) => String(value ?? "").trim().slice(0, 40) || null;
+
 router.post("/create-store", wrap(async (req, res) => {
-  const stores = await Stores.create({ name: req.body.name });
+  const stores = await Stores.create({ name: req.body.name, phone: storePhone(req.body.phone) });
   res.status(201).json({ message: "new Store created successfully", stores });
 }));
 
@@ -143,6 +145,7 @@ router.put("/update-store/:id", wrap(async (req, res) => {
   const store = await Stores.findByPk(req.params.id);
   if (!store) return res.status(404).json({ error: "Store not found" });
   if (req.body.name) store.name = req.body.name;
+  if (req.body.phone !== undefined) store.phone = storePhone(req.body.phone);
   await store.save();
   res.status(200).json({ message: "Store updated successfully", store });
 }));

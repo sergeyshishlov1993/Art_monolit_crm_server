@@ -111,13 +111,13 @@ router.put("/reject/:id", wrap(async (req, res) => {
   res.json({ rejectedAt: preOrder.rejectedAt, rejectReason: preOrder.rejectReason, rejectComment: preOrder.rejectComment });
 }));
 
-// «Перезвонить»: дата напоминания автору просчёта (колокольчик); null — убрать.
+// «Перезвонить»: дата напоминания в колокольчик тому, кто поставил; null — убрать.
 router.put("/callback/:id", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
   if (!inStore(req, preOrder)) return notFound(res);
   const at = req.body?.at ? new Date(req.body.at) : null;
   if (at && Number.isNaN(at.getTime())) return res.status(400).json({ message: "Неверная дата" });
-  await preOrder.update({ callbackAt: at, callbackNotifiedAt: null });
+  await preOrder.update({ callbackAt: at, callbackNotifiedAt: null, callbackUserId: at ? req.currentUser.id : null });
   res.json({ callbackAt: preOrder.callbackAt });
 }));
 
@@ -134,7 +134,7 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create-preorder", wrap(async (req, res) => {
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Отказ ставится только кнопкой «Отказ».
-  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, ...data } = req.body.preOrderData ?? {};
+  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, ...data } = req.body.preOrderData ?? {};
   const preOrderData = { ...data, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
   const preOrder = await sequelize.transaction(async (transaction) => {
@@ -152,7 +152,7 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Менеджер просчёта при правке не меняется.
-  const { managerId, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, ...body } = req.body.preOrderData ?? {};
+  const { managerId, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, ...body } = req.body.preOrderData ?? {};
   const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
 
   const preOrder = await PreOrders.findByPk(id);

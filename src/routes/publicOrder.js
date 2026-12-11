@@ -41,7 +41,8 @@ router.get("/:token", wrap(async (req, res) => {
     mockups: order.OrderPhotoLinks.filter((p) => p.type === "mockups" && IMAGE.test(p.url ?? "")).map((p) => p.url),
     storeAddress: order.storeAddress && order.storeAddress !== "Все магазины" ? order.storeAddress : null,
     productUrl: order.siteUrl,
-    phone: getSetting("client.phone") || null,
+    // Телефон магазина заказа, иначе общий из «Настроек».
+    phone: (order.storeAddress && (await models.Stores.findOne({ where: { name: order.storeAddress } }))?.phone) || getSetting("client.phone") || null,
     site: getSetting("client.site") || SITE,
     telegramBot: clientBotName(), // null — бот для клиентов не подключён
   });

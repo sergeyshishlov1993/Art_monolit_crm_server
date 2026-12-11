@@ -25,6 +25,7 @@ module.exports = (sequelize) => {
     rejectComment: Sequelize.STRING(500),
     callbackAt: Sequelize.DATE, // «Перезвонить»: когда напомнить менеджеру
     callbackNotifiedAt: Sequelize.DATE,
+    callbackUserId: Sequelize.CHAR(36), // кто поставил «Перезвонить» — ему и напоминание
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

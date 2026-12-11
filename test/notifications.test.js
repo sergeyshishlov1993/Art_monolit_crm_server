@@ -71,7 +71,9 @@ test("клиент открыл ссылку: колокольчик менед�
     [page.storeAddress, page.productUrl, page.phone, page.site, page.telegramBot],
     ["Центр", "https://art-monolit.com.ua/p/1", "+380 67 000 00 00", "https://art-monolit.com.ua", null],
   );
-  await api.request("GET", `/public/orders/${token}`);
+  const store = (await api.request("POST", "/owner/create-store", { token: owner, body: { name: "Центр", phone: " +380 50 111 11 11 " } })).body.stores;
+  assert.equal((await api.request("GET", `/public/orders/${token}`)).body.phone, "+380 50 111 11 11"); // свой номер магазина важнее общего
+  await api.request("DELETE", `/owner/delete-store/${store.id}`, { token: owner });
   await settle();
   const { items: list } = await bell(manager);
   assert.deepEqual(list.map((n) => n.type), ["opened"]);
@@ -105,6 +107,12 @@ test("перезвонить: дата в просчёте, напоминани
   assert.equal(await remindCallbacks(), 0);
   const [n] = (await bell(manager)).items;
   assert.deepEqual([n.type, n.title], ["callback", "Перезвонить: Иван — Просчёт"]);
+
+  // Старый просчёт без автора: напоминание тому, кто поставил.
+  const old = await models.PreOrders.create({ name: "Старый", isDraft: true });
+  await api.request("PUT", `/pre-orders/callback/${old.id}`, { token: owner, body: { at: new Date(Date.now() - 1000).toISOString() } });
+  assert.equal(await remindCallbacks(), 1);
+  assert.equal((await bell(owner)).items[0].title, "Перезвонить: клиент — Старый");
 });
 
 test("выгрузка CSV: заказы и оплаты за период, только владелец", async () => {

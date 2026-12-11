@@ -39,6 +39,9 @@ app.use("/mockup-variants", authenticate, can("orders", "can_write_orders"), req
 app.use("/mockup-drafts", authenticate, can("orders", "can_write_orders", "calculation"), require("./routes/mockupDrafts"));
 app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./routes/warehouse"));
 
+// Документация API — экран «Документация» → «Разработчику».
+app.use("/docs", authenticate, can("docs_dev"), require("./routes/docs"));
+
 app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(async (req, res) => {
   const { fileName } = req.body;
   if (!fileName) return res.status(400).json({ error: "fileName обязателен" });
