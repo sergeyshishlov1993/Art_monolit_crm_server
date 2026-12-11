@@ -70,7 +70,7 @@ async function updateOrder(
     }
 
     // Статус меняется только через change-status-order; номер и связь с просчётом не правятся.
-    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, ...fields } = orderData;
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, ...fields } = orderData;
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
     await deleteRelatedData(id, transaction);
 

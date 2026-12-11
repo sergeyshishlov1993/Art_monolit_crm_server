@@ -25,6 +25,7 @@ module.exports = (sequelize) => {
     preOrderId: Sequelize.CHAR(36),
     managerId: Sequelize.CHAR(36), // кому засчитана продажа: автор просчёта или кто создал заказ
     archivedAt: Sequelize.DATE,
+    paidAt: Sequelize.DATE, // «Оплачен»: клиент доплатил остаток; ставится отдельной кнопкой
 
     order_number: {
       type: Sequelize.STRING,

@@ -47,7 +47,7 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create", upload.array("photos"), wrap(async (req, res) => {
   const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos, preOrderId } = req.body;
   // Менеджера ставит сервер: кто создал (из просчёта — автор просчёта, см. createOrder).
-  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, paidAt: null, ...(scoped(req) && { storeAddress: scoped(req) }) };
   if (preOrderId && scoped(req) && !inStore(req, await models.PreOrders.findByPk(preOrderId))) {
     return res.status(404).json({ message: "Просчёт не найден" });
   }
@@ -79,6 +79,15 @@ router.put("/change-status-order", wrap(async (req, res) => {
   const newStatus = await updateOrderStatus(orderId, statuses, name);
   if (!newStatus) return res.status(409).json({ message: "Статус архивного или отменённого заказа нельзя изменить" });
   res.status(200).json({ message: "Статус заказа обновлен", newStatus });
+}));
+
+// «Оплачен» — клиент доплатил остаток (для «Получено» в аналитике). Отменённый заказ не отмечается.
+router.put("/paid/:id", wrap(async (req, res) => {
+  const order = await findOwnOrder(req, req.params.id);
+  if (!order) return notFound(res);
+  if (order.status === "cancelled") return res.status(409).json({ message: "Заказ отменён" });
+  await order.update({ paidAt: req.body?.paid ? new Date() : null });
+  res.json({ paidAt: order.paidAt });
 }));
 
 // Удаляет только несохранённую загрузку (фото убрали до сохранения заказа); сохранённые удаляет сохранение заказа.

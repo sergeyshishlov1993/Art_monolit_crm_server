@@ -56,6 +56,7 @@ test("аналитика: выручка без скидки и отменённ
   const { totals, byStore, bySource, byStatus, calculations, managers } = (await api.request("GET", `/owner/analytics?${period}`, { token: owner })).body;
 
   assert.deepEqual([totals.revenue, totals.orders, totals.avgCheck, totals.aiGenerations, totals.aiCost], [1400, 2, 700, 1, 0.05]);
+  assert.deepEqual([totals.received, totals.awaiting, totals.paid], [0, 1400, 0]);
   assert.deepEqual(byStore.map((s) => [s.name, s.revenue]), [["Космическая", 1400]]);
   assert.deepEqual(bySource.map((s) => [s.name, s.orders]), [["Google", 1], ["Instagram", 1]]);
   assert.deepEqual(byStatus.map((s) => [s.name, s.orders, s.revenue]), [["Новый", 2, 1400], ["Отменён", 1, 9999]]);
@@ -82,4 +83,25 @@ test("настройки: только владелец, мастер-промт
 
 test("расход ИИ: цена по токенам gpt-image-2", () => {
   assert.equal(costOf({ input_tokens_details: { text_tokens: 1000, image_tokens: 2000 }, output_tokens: 3000 }).toFixed(3), "0.111");
+});
+
+test("«Оплачен»: получено — предоплата, а у оплаченных вся сумма; отменённый не отмечается", async () => {
+  const create = async (orderData, totals) => {
+    const { id } = (await api.request("POST", "/orders/create", { token: owner, body: { orderData: { ...orderData, paidAt: "2020-01-01" }, ...items } })).body.order;
+    await models.Orders.update(totals, { where: { id } });
+    return id;
+  };
+  const a = await create({ name: "A" }, { totalPrice: 1000, sale: 100, prepayment: 200 });
+  await create({ name: "B" }, { totalPrice: 500, prepayment: 50 });
+  const c = await create({ name: "C" }, { totalPrice: 300, status: "cancelled" });
+  assert.equal((await models.Orders.findByPk(a)).paidAt, null); // при создании не задаётся
+
+  assert.equal((await api.request("PUT", `/orders/paid/${a}`, { token: owner, body: { paid: true } })).status, 200);
+  assert.equal((await api.request("PUT", `/orders/paid/${c}`, { token: owner, body: { paid: true } })).status, 409);
+  let { totals } = (await api.request("GET", `/owner/analytics?${period}`, { token: owner })).body;
+  assert.deepEqual([totals.revenue, totals.received, totals.awaiting, totals.paid], [1400, 950, 450, 1]);
+
+  await api.request("PUT", `/orders/paid/${a}`, { token: owner, body: { paid: false } });
+  ({ totals } = (await api.request("GET", `/owner/analytics?${period}`, { token: owner })).body);
+  assert.deepEqual([totals.received, totals.paid], [250, 0]);
 });

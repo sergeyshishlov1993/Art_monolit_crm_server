@@ -20,11 +20,13 @@ router.get("/", wrap(async (req, res) => {
   const CALCS = "FROM PreOrders p LEFT JOIN Orders o ON o.preOrderId = p.id WHERE p.createdAt BETWEEN :from AND :to";
   const CALC_SUM = "COALESCE(SUM(p.totalPrice), 0)";
   const REVENUE = "COALESCE(SUM(o.totalPrice - COALESCE(o.sale, 0)), 0)";
+  // Получено: у оплаченных — вся сумма, у остальных — предоплата. Остаток считаем заново: сохранённый pay бывал устаревшим.
+  const RECEIVED = "COALESCE(SUM(CASE WHEN o.paidAt IS NULL THEN COALESCE(o.prepayment, 0) ELSE o.totalPrice - COALESCE(o.sale, 0) END), 0)";
   const TEXT = ["name", "id", "month", "status"];
   const num = (rows) => rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TEXT.includes(k) ? v : Number(v)])));
 
   const [[totals], byMonth, byStore, bySource, statuses, [calcTotals], calcByStore, calcBySource, orders, calculations, ai, users] = await Promise.all([
-    q(`SELECT COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS}`),
+    q(`SELECT COUNT(*) AS orders, ${REVENUE} AS revenue, ${RECEIVED} AS received, SUM(o.paidAt IS NOT NULL) AS paid ${ORDERS}`),
     q(`SELECT DATE_FORMAT(o.createdAt, '%Y-%m') AS month, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY 1 ORDER BY 1`),
     q(`SELECT COALESCE(NULLIF(o.storeAddress, ''), 'Не указан') AS name, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY 1 ORDER BY revenue DESC`),
     q(`SELECT COALESCE(NULLIF(o.source, ''), 'Не указан') AS name, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY 1 ORDER BY orders DESC`),
@@ -58,6 +60,9 @@ router.get("/", wrap(async (req, res) => {
       revenue: Number(totals.revenue),
       orders: Number(totals.orders),
       avgCheck: Number(totals.orders) ? Number(totals.revenue) / Number(totals.orders) : 0,
+      received: Number(totals.received),
+      awaiting: Number(totals.revenue) - Number(totals.received),
+      paid: Number(totals.paid ?? 0),
       aiGenerations: sum("aiGenerations"),
       aiCost: sum("aiCost"),
     },
