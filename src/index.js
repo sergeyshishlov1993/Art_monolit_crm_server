@@ -35,8 +35,9 @@ app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req
 app.use("/pre-orders", authenticate, perm(["calculation", "can_write_orders"], ["calculation"]), require("./routes/preOrdersCalc"));
 // Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
 // Готовые памятники с сайта для конструктора макета.
-app.use("/mockup-variants", authenticate, can("orders", "can_write_orders"), require("./routes/mockupVariants"));
-app.use("/mockup-drafts", authenticate, can("orders", "can_write_orders", "calculation"), require("./routes/mockupDrafts"));
+app.use("/mockup-variants", authenticate, can("can_write_orders"), require("./routes/mockupVariants"));
+// Читать (есть ли макет у заказа) может и «Заказы»; править и ИИ — только «Вносить заказы» и просчёты.
+app.use("/mockup-drafts", authenticate, perm(["orders", "can_write_orders", "calculation"], ["can_write_orders", "calculation"]), require("./routes/mockupDrafts"));
 app.use("/warehouse", authenticate, perm(["warehouse", "orders", "can_write_orders", "calculation"], ["warehouse"]), require("./routes/warehouse"));
 
 // Документация API — экран «Документация» → «Разработчику».
