@@ -142,4 +142,49 @@ router.put("/plan", wrap(async (req, res) => {
   res.json({ message: "План сохранён" });
 }));
 
+// Выгрузка для бухгалтерии: CSV для Excel (BOM, «;», десятичная запятая). type=orders — заказы за период, payments — оплаты.
+const cell = (v) => {
+  const text = v == null ? "" : typeof v === "number" ? String(v).replace(".", ",") : String(v);
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+const csv = (rows) => "\uFEFF" + rows.map((r) => r.map(cell).join(";")).join("\r\n");
+const date = (d) => (d ? new Date(d).toLocaleDateString("ru-RU", { timeZone: "Europe/Kyiv" }) : "");
+const METHOD = { cash: "Наличные", card: "Карта", invoice: "Счёт" };
+
+router.get("/export", wrap(async (req, res) => {
+  const { from, to, type } = req.query;
+  if (!DAY.test(String(from)) || !DAY.test(String(to))) return res.status(400).json({ message: "Период: from и to в формате ГГГГ-ММ-ДД" });
+  if (!["orders", "payments"].includes(type)) return res.status(400).json({ message: "type: orders или payments" });
+  const replacements = { from: `${from} 00:00:00`, to: `${to} 23:59:59.999` };
+  const q = (sql) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+  let rows;
+  if (type === "orders") {
+    const data = await q(`SELECT o.order_number, o.createdAt, o.storeAddress, u.name AS manager, o.name, o.status,
+        o.totalPrice, COALESCE(o.sale, 0) AS sale, o.prepayment, o.pay, o.paidAt, o.archivedAt
+      FROM Orders o LEFT JOIN Users u ON u.id = o.managerId
+      WHERE o.createdAt BETWEEN :from AND :to ORDER BY o.createdAt`);
+    rows = [
+      ["Номер", "Дата", "Магазин", "Менеджер", "Название", "Статус", "Сумма", "Скидка", "К оплате", "Оплачено", "Остаток", "Оплачен полностью", "В архиве"],
+      ...data.map((o) => [
+        o.order_number?.toUpperCase(), date(o.createdAt), o.storeAddress, o.manager, o.name,
+        o.status ? statusOptions[o.status] ?? o.status : "", Number(o.totalPrice), Number(o.sale),
+        Number(o.totalPrice) - Number(o.sale), Number(o.prepayment), Number(o.pay), date(o.paidAt), date(o.archivedAt),
+      ]),
+    ];
+  } else {
+    const data = await q(`SELECT p.paidAt, p.amount, p.method, o.order_number, o.storeAddress, o.name
+      FROM OrderPayments p JOIN Orders o ON o.id = p.orderId
+      WHERE p.paidAt BETWEEN :from AND :to ORDER BY p.paidAt`);
+    rows = [
+      ["Дата оплаты", "Сумма", "Способ", "Заказ", "Магазин", "Название"],
+      ...data.map((p) => [date(p.paidAt), Number(p.amount), METHOD[p.method] ?? "", p.order_number?.toUpperCase(), p.storeAddress, p.name]),
+    ];
+  }
+  res.set({
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${type}-${from}_${to}.csv"`,
+  });
+  res.send(csv(rows));
+}));
+
 module.exports = router;

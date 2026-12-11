@@ -1,5 +1,6 @@
 const { models } = require("../models");
 const { configureBots } = require("../middleware/bots");
+const { configureClientBot } = require("./clientBot");
 
 // Настройки CRM из таблицы Settings (кэш в памяти процесса). Не задано в CRM — берём из .env.
 // ponytail: кэш одного процесса; при нескольких инстансах — перечитывать из БД.
@@ -46,6 +47,7 @@ function applySettings() {
     tokens: { status: getSetting("telegram.status"), orders: getSetting("telegram.orders"), warehouse: getSetting("telegram.warehouse") },
     allowedChatIds: getSetting("telegram.allowedChatIds"),
   });
+  configureClientBot(getSetting("telegram.client"));
 }
 
 module.exports = { getSetting, setSetting, rejectReasons, DEFAULT_REJECT_REASONS, loadSettings, saveSettings, applySettings };

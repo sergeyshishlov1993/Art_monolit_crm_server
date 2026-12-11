@@ -3,6 +3,7 @@ const { models } = require("../models/index");
 const { OrderStatuses, Orders, OrderMaterials } = models;
 const { sendOrderUpdateMessage } = require("./notificationService");
 const { returnMaterialsToWarehouse, reverseMaterialDeficit, reverseCustomMaterial } = require("./materialService");
+const { notifyClients } = require("./clientBot");
 
 const statusOptions = {
   new: "Новый",
@@ -44,10 +45,13 @@ async function updateOrderStatus(orderId, statuses, name) {
       await reverseCustomMaterial(materials, transaction);
     }
     await OrderStatuses.update(updateData, { where: { parentId: orderId }, transaction });
-    await order.update({ status: mainStatus, ...(mainStatus !== order.status && { statusChangedAt: new Date() }) }, { transaction });
-    return true;
+    const changed = mainStatus !== order.status;
+    // Новый статус — снова можно «застрять» и снова сообщить менеджеру.
+    await order.update({ status: mainStatus, ...(changed && { statusChangedAt: new Date(), stuckNotifiedAt: null }) }, { transaction });
+    return { order, changed };
   });
   if (!updated) return null;
+  if (updated.changed) notifyClients(updated.order, selectStatus(mainStatus)).catch((e) => console.error("Бот клиентов:", e.message));
 
   sendOrderUpdateMessage(`🔄 Статус заказа ${name} изменен: ${selectStatus(mainStatus)}`, "status");
   return selectStatus(mainStatus);

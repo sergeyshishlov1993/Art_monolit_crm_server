@@ -3,6 +3,7 @@ const { models } = require("../models");
 const { getSetting, setSetting } = require("./settings");
 const { selectStatus } = require("./statusService");
 const { sendToChats } = require("../middleware/bots");
+const { notify } = require("./notifications");
 
 // «Застрявшие» заказы: активный заказ дольше порога (дней, «Настройки») в одном статусе.
 const DAY = 864e5;
@@ -16,7 +17,7 @@ async function findStuckOrders() {
       status: { [Op.notIn]: ["completed", "cancelled"] },
       statusChangedAt: { [Op.lt]: new Date(Date.now() - stuckDays() * DAY) },
     },
-    attributes: ["id", "order_number", "name", "status", "storeAddress", "statusChangedAt"],
+    attributes: ["id", "order_number", "name", "status", "storeAddress", "statusChangedAt", "managerId", "stuckNotifiedAt"],
     order: [["statusChangedAt", "ASC"]],
   });
   return orders.map((o) => ({
@@ -26,7 +27,32 @@ async function findStuckOrders() {
     status: selectStatus(o.status),
     storeAddress: o.storeAddress,
     days: Math.floor((Date.now() - o.statusChangedAt) / DAY),
+    managerId: o.managerId,
+    notified: Boolean(o.stuckNotifiedAt),
   }));
+}
+
+// Колокольчик менеджеру — один раз, пока заказ не сменит статус.
+async function notifyStuck() {
+  const fresh = (await findStuckOrders()).filter((o) => !o.notified);
+  for (const o of fresh) {
+    await notify(o.managerId, { type: "stuck", title: `Заказ №${o.orderNumber.toUpperCase()} застрял: «${o.status}» ${o.days} дн.`, link: `/read-order?id=${o.id}` });
+  }
+  if (fresh.length) await models.Orders.update({ stuckNotifiedAt: new Date() }, { where: { id: fresh.map((o) => o.id) } });
+  return fresh.length;
+}
+
+// «Перезвонить» по просчёту: пришло время — колокольчик автору просчёта (один раз).
+async function remindCallbacks(now = new Date()) {
+  const due = await models.PreOrders.findAll({
+    where: { callbackAt: { [Op.lte]: now }, callbackNotifiedAt: null, isDraft: true, managerId: { [Op.ne]: null } },
+  });
+  for (const p of due) {
+    const who = [p.first_name, p.second_name, p.phone].filter(Boolean).join(" ");
+    await notify(p.managerId, { type: "callback", title: `Перезвонить: ${who || "клиент"} — ${p.name || "просчёт"}`, link: `/order-estimation?id=${p.id}&accountNumber=1&isCreated=false` });
+    await p.update({ callbackNotifiedAt: now });
+  }
+  return due.length;
 }
 
 // Сводка в бот «Статусы заказов» раз в день после 9:00 по Киеву. День отправки хранится в Settings — рестарт не дублирует.
@@ -43,10 +69,16 @@ async function sendStuckDigest(now = new Date()) {
   return true;
 }
 
+// Раз в 5 минут: напоминания «Перезвонить», застрявшие (колокольчик), утренняя сводка в бот.
 function startStuckDigest() {
-  const tick = () => sendStuckDigest().catch((error) => console.error("Сводка застрявших заказов:", error.message));
+  const run = (name, job) => job().catch((error) => console.error(`${name}:`, error.message));
+  const tick = () => {
+    run("Перезвонить", remindCallbacks);
+    run("Застрявшие", notifyStuck);
+    run("Сводка застрявших заказов", sendStuckDigest);
+  };
   tick();
-  setInterval(tick, 30 * 60 * 1000).unref();
+  setInterval(tick, 5 * 60 * 1000).unref();
 }
 
-module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays };
+module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks };

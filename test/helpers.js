@@ -17,7 +17,14 @@ async function startServer() {
       },
       body: body && JSON.stringify(body),
     });
-    return { status: res.status, body: await res.json().catch(() => null) };
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer()); // BOM у CSV не срезать
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = res.headers.get("content-type")?.startsWith("text/csv") ? text : null;
+    }
+    return { status: res.status, headers: res.headers, body: parsed };
   };
 
   const login = async (name = "Владелец", password = "123456") =>

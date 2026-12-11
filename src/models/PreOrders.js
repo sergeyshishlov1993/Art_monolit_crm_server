@@ -23,6 +23,8 @@ module.exports = (sequelize) => {
     rejectedAt: Sequelize.DATE, // «Отказ»: клиент не купил
     rejectReason: Sequelize.STRING(100),
     rejectComment: Sequelize.STRING(500),
+    callbackAt: Sequelize.DATE, // «Перезвонить»: когда напомнить менеджеру
+    callbackNotifiedAt: Sequelize.DATE,
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

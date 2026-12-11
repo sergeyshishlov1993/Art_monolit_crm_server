@@ -8,7 +8,7 @@ const { BASE_PROMPT } = require("../services/visualize");
 // «Настройки» владельца: токены ботов Telegram, разрешённые чаты, мастер-промт ИИ-фото.
 // Токены наружу не отдаём — только последние 4 символа.
 const router = express.Router();
-const BOTS = ["status", "orders", "warehouse"];
+const BOTS = ["status", "orders", "warehouse", "client"]; // client — бот для клиентов (статус заказа)
 const TOKEN = /^\d{5,}:[\w-]{30,}$/;
 const mask = (token) => (token ? `…${token.slice(-4)}` : null);
 
@@ -20,12 +20,14 @@ router.get("/", wrap(async (req, res) => {
     defaultMasterPrompt: BASE_PROMPT,
     stuckDays: stuckDays(),
     rejectReasons: rejectReasons(),
+    clientPhone: getSetting("client.phone"),
+    clientSite: getSetting("client.site"),
   });
 }));
 
 // Передаются только меняемые поля. Токен: новый — проверяем в Telegram; пустая строка — убрать из CRM.
 router.put("/", wrap(async (req, res) => {
-  const { tokens = {}, allowedChatIds, masterPrompt, stuckDays: days, rejectReasons: reasons } = req.body ?? {};
+  const { tokens = {}, allowedChatIds, masterPrompt, stuckDays: days, rejectReasons: reasons, clientPhone, clientSite } = req.body ?? {};
   const values = {};
 
   for (const name of BOTS) {
@@ -57,6 +59,13 @@ router.put("/", wrap(async (req, res) => {
     if (!Array.isArray(reasons)) return res.status(400).json({ message: "Причины отказа — список" });
     const list = [...new Set(reasons.map((r) => String(r).trim().slice(0, 100)).filter(Boolean))].slice(0, 30);
     values["calc.rejectReasons"] = list.join("\n") === DEFAULT_REJECT_REASONS.join("\n") ? "" : list.join("\n");
+  }
+
+  if (clientPhone !== undefined) values["client.phone"] = String(clientPhone).trim().slice(0, 40);
+  if (clientSite !== undefined) {
+    const site = String(clientSite).trim();
+    if (site && !/^https?:\/\/[^\s]+$/.test(site)) return res.status(400).json({ message: "Сайт — адрес вида https://…" });
+    values["client.site"] = site.slice(0, 200);
   }
 
   await saveSettings(values);

@@ -18,7 +18,7 @@ const paymentState = async (orderId) => {
   return { prepayment: order.prepayment, pay: order.pay, paidAt: order.paidAt, OrderPayments: order.OrderPayments };
 };
 
-// Возвращает { status, message } при ошибке, иначе null.
+// Возвращает { status, message } при ошибке, иначе { payment }.
 async function addPayment(orderId, { amount, method, paidAt }) {
   const sum = round2(Number(String(amount ?? "").replace(/\s/g, "").replace(",", ".")));
   if (!(sum > 0)) return { status: 400, message: "Сумма оплаты больше нуля" };
@@ -31,9 +31,9 @@ async function addPayment(orderId, { amount, method, paidAt }) {
     if (order.status === "cancelled") return { status: 409, message: "Заказ отменён" };
     const left = round2(Number(order.totalPrice || 0) - Number(order.sale || 0) - Number(order.prepayment || 0));
     if (sum > left) return { status: 409, message: `Больше остатка: осталось ${left} ₴` };
-    await OrderPayment.create({ orderId, amount: sum, method: method ?? null, paidAt: date }, { transaction });
+    const payment = await OrderPayment.create({ orderId, amount: sum, method: method ?? null, paidAt: date }, { transaction });
     await syncPaid(order, transaction);
-    return null;
+    return { payment };
   });
 }
 

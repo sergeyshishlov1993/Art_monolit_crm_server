@@ -40,6 +40,9 @@ models.AiUsage = require("./AiUsage")(sequelize, DataTypes);
 models.Setting = require("./Setting")(sequelize, DataTypes);
 models.OrderPayment = require("./OrderPayment")(sequelize, DataTypes);
 models.SalesPlan = require("./SalesPlan")(sequelize, DataTypes);
+models.Notification = require("./Notification")(sequelize, DataTypes);
+models.OrderLog = require("./OrderLog")(sequelize, DataTypes);
+models.OrderSubscriber = require("./OrderSubscriber")(sequelize, DataTypes);
 
 models.User.belongsToMany(models.Role, {
   through: models.UserRole,

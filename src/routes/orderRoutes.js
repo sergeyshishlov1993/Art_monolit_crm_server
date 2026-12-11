@@ -17,6 +17,11 @@ const { wrap, hasPermission, storeOf } = require("../middleware/auth");
 const { normalizeOrderMaterials } = require("../utils/orderTotals");
 const { paymentState, addPayment, deletePayment } = require("../services/payments");
 const { randomBytes } = require("crypto");
+const { logOrder, diffOrder } = require("../services/orderLog");
+const { notifyStore, safe } = require("../services/notifications");
+
+const METHOD = { cash: "наличные", card: "карта", invoice: "счёт" };
+const uah = (v) => `${Number(v).toLocaleString("ru-RU")} ₴`;
 
 const router = Router();
 
@@ -49,7 +54,7 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create", upload.array("photos"), wrap(async (req, res) => {
   const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos, preOrderId } = req.body;
   // Менеджера ставит сервер: кто создал (из просчёта — автор просчёта, см. createOrder).
-  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, paidAt: null, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, paidAt: null, clientOpenedAt: null, stuckNotifiedAt: null, ...(scoped(req) && { storeAddress: scoped(req) }) };
   if (preOrderId && scoped(req) && !inStore(req, await models.PreOrders.findByPk(preOrderId))) {
     return res.status(404).json({ message: "Просчёт не найден" });
   }
@@ -58,16 +63,25 @@ router.post("/create", upload.array("photos"), wrap(async (req, res) => {
   if (!result.success) return res.status(result.status).json({ message: result.message });
   // Повтор перевода возвращает уже созданный заказ — он мог уйти в другой магазин.
   if (!inStore(req, result.order)) return notFound(res);
-  res.status(200).json({ message: "Успешно создан заказ", order: result.order });
+  const { order } = result;
+  if (!(await models.OrderLog.count({ where: { orderId: order.id } }))) {
+    logOrder(order.id, req.currentUser.id, preOrderId ? "Заказ создан из просчёта" : "Заказ создан");
+    safe(notifyStore(order.storeAddress, req.currentUser.id, {
+      type: "newOrder", title: `Новый заказ №${order.order_number.toUpperCase()}: ${order.name ?? ""}`, link: `/read-order?id=${order.id}`,
+    }));
+  }
+  res.status(200).json({ message: "Успешно создан заказ", order });
 }));
 
 router.put("/update/:id", upload.array("photos"), wrap(async (req, res) => {
-  if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
+  const before = await findOwnOrder(req, req.params.id);
+  if (!before) return notFound(res);
   const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos } = req.body;
   const orderData = scoped(req) ? { ...req.body.orderData, storeAddress: scoped(req) } : req.body.orderData;
   const materials = normalizeOrderMaterials(selectedRows(orderMaterials));
   const result = await updateOrder(req.params.id, orderData, orderDeads, materials, selectedRows(orderWorks), selectedRows(orderServices), rowsPhotos);
   if (!result.success) return res.status(result.status || 400).json({ message: result.error });
+  logOrder(req.params.id, req.currentUser.id, `Сохранён${diffOrder(before.toJSON(), result.order.toJSON()) ? `: ${diffOrder(before.toJSON(), result.order.toJSON())}` : " (позиции, фото)"}`);
   res.status(200).json({ message: "Заказ успішно оновлено", order: result.order });
 }));
 
@@ -80,29 +94,47 @@ router.put("/change-status-order", wrap(async (req, res) => {
   if (statuses.includes("cancelled") && !canDelete(req)) return res.status(403).json({ message: "Нет права отменять заказы" });
   const newStatus = await updateOrderStatus(orderId, statuses, name);
   if (!newStatus) return res.status(409).json({ message: "Статус архивного или отменённого заказа нельзя изменить" });
+  logOrder(orderId, req.currentUser.id, `Статус: ${newStatus}`);
   res.status(200).json({ message: "Статус заказа обновлен", newStatus });
 }));
 
 // Оплаты заказа (и архивного тоже: доплата бывает после архива). Ответ — новые оплачено/остаток/«Оплачен полностью».
 router.post("/:id/payments", wrap(async (req, res) => {
   if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
-  const error = await addPayment(req.params.id, req.body ?? {});
-  if (error) return res.status(error.status).json({ message: error.message });
-  res.json(await paymentState(req.params.id));
+  const result = await addPayment(req.params.id, req.body ?? {});
+  if (result.status) return res.status(result.status).json({ message: result.message });
+  const state = await paymentState(req.params.id);
+  const { amount, method } = result.payment;
+  logOrder(req.params.id, req.currentUser.id, `Оплата +${uah(amount)}${method ? ` (${METHOD[method]})` : ""}${state.paidAt ? " — оплачен полностью" : ""}`);
+  res.json(state);
 }));
 
 router.delete("/:id/payments/:paymentId", wrap(async (req, res) => {
   if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
+  const payment = await models.OrderPayment.findOne({ where: { id: req.params.paymentId, orderId: req.params.id } });
   const error = await deletePayment(req.params.id, req.params.paymentId);
   if (error) return res.status(error.status).json({ message: error.message });
+  logOrder(req.params.id, req.currentUser.id, `Удалена оплата ${uah(payment.amount)} от ${payment.paidAt.toLocaleDateString("ru-RU")}`);
   res.json(await paymentState(req.params.id));
+}));
+
+// Журнал заказа: новые сверху, с именем сотрудника (null — клиент или система).
+router.get("/:id/log", wrap(async (req, res) => {
+  if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
+  const logs = await models.OrderLog.findAll({ where: { orderId: req.params.id }, order: [["createdAt", "DESC"]], limit: 200 });
+  const users = await models.User.findAll({ where: { id: [...new Set(logs.map((l) => l.userId).filter(Boolean))] }, attributes: ["id", "name"] });
+  const name = Object.fromEntries(users.map((u) => [u.id, u.name]));
+  res.json({ items: logs.map((l) => ({ id: l.id, text: l.text, createdAt: l.createdAt, user: l.userId ? name[l.userId] ?? "Удалённый пользователь" : "Клиент / система" })) });
 }));
 
 // Ссылка для клиента: статус и макет без входа в CRM. Токен создаётся один раз.
 router.post("/:id/public-link", wrap(async (req, res) => {
   const order = await findOwnOrder(req, req.params.id);
   if (!order) return notFound(res);
-  if (!order.publicToken) await order.update({ publicToken: randomBytes(16).toString("hex") });
+  if (!order.publicToken) {
+    await order.update({ publicToken: randomBytes(16).toString("hex") });
+    logOrder(order.id, req.currentUser.id, "Создана ссылка для клиента");
+  }
   res.json({ token: order.publicToken });
 }));
 
@@ -123,6 +155,7 @@ async function changeArchive(req, res, archived) {
   try {
     const order = await setOrderArchived(req.params.orderId, archived, scoped(req));
     if (!order) return notFound(res);
+    logOrder(order.id, req.currentUser.id, archived ? "Перенесён в архив" : "Восстановлен из архива");
     return res.json({ success: true, message: archived ? "Заказ перенесён в архив" : "Заказ восстановлен" });
   } catch (error) {
     if (error.code === "ORDER_WAREHOUSE_ITEM_MISSING") return res.status(409).json({ message: error.message });

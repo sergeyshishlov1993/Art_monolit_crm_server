@@ -72,7 +72,7 @@ async function updateOrder(
 
     // Статус меняется только через change-status-order; номер и связь с просчётом не правятся.
     // Оплаченное меняют только оплаты (services/payments): prepayment из формы не берём.
-    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, ...fields } = orderData;
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, clientOpenedAt, stuckNotifiedAt, ...fields } = orderData;
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
     await syncPaid(order, transaction);
     await deleteRelatedData(id, transaction);
@@ -88,6 +88,7 @@ async function updateOrder(
     console.error("❌ Помилка при оновленні замовлення:", error);
     await transaction.rollback();
     // Файлы не трогаем: сохранённые фото остаются целы, новые загрузки нужны для повторного сохранения.
+    if (error.name === "SequelizeValidationError") return { success: false, error: error.errors.map((e) => e.message).join("; ") };
     return { success: false, error: "Помилка при оновленні замовлення" };
   }
 

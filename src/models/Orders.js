@@ -28,6 +28,13 @@ module.exports = (sequelize) => {
     paidAt: Sequelize.DATE, // «Оплачен полностью»: ставится сам, когда оплаты покрыли сумму заказа (services/payments)
     statusChangedAt: Sequelize.DATE, // для «застрявших» заказов
     publicToken: Sequelize.STRING(40), // ссылка для клиента /status/<token>
+    siteUrl: {
+      type: Sequelize.STRING(500),
+      set(value) { this.setDataValue("siteUrl", String(value ?? "").trim() || null); },
+      validate: { is: { args: /^https?:\/\/\S+$/i, msg: "Ссылка на сайт: нужен адрес вида https://…" } },
+    }, // памятник с сайта
+    clientOpenedAt: Sequelize.DATE, // клиент впервые открыл ссылку
+    stuckNotifiedAt: Sequelize.DATE, // менеджеру уже сообщили, что заказ застрял (сброс при смене статуса)
 
     order_number: {
       type: Sequelize.STRING,
