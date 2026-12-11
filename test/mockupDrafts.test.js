@@ -81,3 +81,24 @@ test("предварительный макет просчёта: виден в�
   assert.deepEqual(list.map((d) => [d.id, d.mine, d.data.product.url]), [[id, false, "https://x/p.webp"]]);
   assert.equal((await api.request("PUT", `/mockup-drafts/${id}`, { token: other, body: { draft: { name: "x" } } })).status, 404);
 });
+
+test("визуализация: принимает только файлы конструктора и картинки каталога", async () => {
+  const saved = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test";
+  try {
+    const post = (body) => api.request("POST", "/mockup-drafts/visualize", { token: manager, body });
+    assert.equal((await post({ mockupKey: "uploads/x.png" })).status, 400);
+    assert.equal((await post({ mockupKey: "mockups/00000000-0000-0000-0000-000000000000.png", accessories: [{ name: "x", url: "http://evil/x.png" }] })).status, 400);
+    assert.equal((await api.request("GET", "/mockup-drafts/visualize/nope", { token: manager })).status, 404);
+  } finally {
+    process.env.OPENAI_API_KEY = saved;
+  }
+});
+
+test("визуализация: промпт — ясное небо, аксессуары по номерам картинок, пожелания менеджера", () => {
+  const { buildPrompt } = require("../src/services/visualize");
+  const prompt = buildPrompt({ hasPlot: true, accessories: [{ name: "Лампада" }, { name: "Лавка" }], prompt: "лавка справа" });
+  assert.match(prompt, /clean blue sky/);
+  assert.match(prompt, /Лампада \(image 3\), Лавка \(image 4\)/);
+  assert.match(prompt, /лавка справа/);
+});

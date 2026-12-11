@@ -5,6 +5,7 @@ const { models } = require("../models");
 const { s3Public, fileUrl } = require("../s3Config");
 const { wrap } = require("../middleware/auth");
 const { deleteFileFromS3 } = require("../services/photoService");
+const { startVisualization, visualizationJob, SITE_IMAGES } = require("../services/visualize");
 
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
@@ -38,6 +39,30 @@ router.get("/", wrap(async (req, res) => {
       ...(preOrderId && { data: d.data }),
     })),
   });
+}));
+
+// Визуализация на кладбище: макет (и фото участка) заранее загружены в mockups/, аксессуары — с сайта.
+router.post("/visualize", wrap(async (req, res) => {
+  if (!process.env.OPENAI_API_KEY) return res.status(503).json({ message: "Генерация не настроена: нет ключа OpenAI" });
+  const { mockupKey, plotKey, prompt } = req.body ?? {};
+  const accessories = Array.isArray(req.body?.accessories) ? req.body.accessories.slice(0, 8) : [];
+  if (!MOCKUP_KEY.test(String(mockupKey)) || (plotKey && !MOCKUP_KEY.test(String(plotKey))))
+    return res.status(400).json({ message: "Нет картинки макета" });
+  if (accessories.some((a) => typeof a?.name !== "string" || !String(a?.url).startsWith(SITE_IMAGES)))
+    return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
+  const id = startVisualization({
+    mockupKey,
+    plotKey: plotKey || null,
+    accessories: accessories.map((a) => ({ name: a.name.slice(0, 100), url: a.url })),
+    prompt: String(prompt ?? "").slice(0, 1000).trim(),
+  });
+  res.json({ id });
+}));
+
+router.get("/visualize/:id", wrap(async (req, res) => {
+  const job = visualizationJob(req.params.id);
+  if (!job) return res.status(404).json({ message: "Генерация не найдена" });
+  res.json(job);
 }));
 
 router.get("/:id", wrap(async (req, res) => {

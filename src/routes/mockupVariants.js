@@ -6,7 +6,7 @@ const router = Router();
 // Готовые памятники с сайта art-monolit.com.ua — вживую через его API, без копии в CRM:
 // добавили на сайте — сразу видно в конструкторе. Сайт не пускает CRM по CORS, поэтому идём через бэк.
 const SITE_API = process.env.SITE_API_URL || "https://art-monolit.com.ua/api";
-const SLUGS = { single: "odinarni", double: "podvijni", complex: "kompleksi", military: "vijskovi", cross: "khresti" };
+const SLUGS = { single: "odinarni", double: "podvijni", complex: "kompleksi", military: "vijskovi", cross: "khresti", accessories: "aksesuari" };
 const PAGE_SIZE = 24;
 
 // Любая проблема со стороны сайта (недоступен, таймаут, не тот ответ) — помечаем, клиенту отдаём 502.

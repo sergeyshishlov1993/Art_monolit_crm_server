@@ -1,0 +1,82 @@
+const { randomUUID } = require("crypto");
+const { s3 } = require("../s3Config");
+const { deleteFileFromS3 } = require("./photoService");
+
+// Визуализация памятника на кладбище через OpenAI — картинка «для вдохновения», не макет.
+// Генерация идёт ~30–60 с, а nginx рвёт запрос через 60 с, поэтому: запустили → вернули id → клиент спрашивает статус.
+// ponytail: задачи в памяти одного процесса; при нескольких инстансах — в БД или Redis.
+const jobs = new Map();
+const JOB_TTL = 10 * 60 * 1000;
+
+// Картинки аксессуаров — только из каталога сайта.
+const SITE_IMAGES = "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/";
+
+const BASE_PROMPT = [
+  "Photorealistic photo for a client: the granite memorial from the first image installed on a grave at a cemetery.",
+  "Keep the memorial exactly as in the first image: shape, proportions, stone colour, portrait, engraved text and ornaments. Do not add or change any text.",
+  "Clear sunny weather, clean blue sky without clouds, soft natural daylight, realistic shadows, camera at eye level, slight 3/4 angle.",
+].join(" ");
+
+function buildPrompt({ hasPlot, accessories, prompt }) {
+  let index = hasPlot ? 3 : 2;
+  return [
+    BASE_PROMPT,
+    hasPlot
+      ? "Place it on the grave plot from the second image and keep that surrounding."
+      : "Neat cemetery surroundings: green grass, tidy neighbouring graves, trees in the background.",
+    accessories.length &&
+      `Also place these items next to the memorial, matching their reference images: ${accessories.map((a) => `${a.name} (image ${index++})`).join(", ")}.`,
+    prompt && `Manager's wishes (in Russian or Ukrainian): ${prompt}`,
+  ].filter(Boolean).join("\n");
+}
+
+const fromS3 = async (key) => {
+  const object = await s3.getObject({ Bucket: process.env.S3_BUCKET_NAME, Key: key }).promise();
+  return new Blob([object.Body], { type: object.ContentType });
+};
+const fromSite = async (url) => {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`Картинка аксессуара не загрузилась: ${response.status}`);
+  return new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") || "image/webp" });
+};
+
+async function generate({ mockupKey, plotKey, accessories, prompt }) {
+  const form = new FormData();
+  form.append("model", "gpt-image-2");
+  form.append("size", "1024x1536");
+  form.append("quality", "medium");
+  form.append("prompt", buildPrompt({ hasPlot: !!plotKey, accessories, prompt }));
+  const images = [await fromS3(mockupKey), ...(plotKey ? [await fromS3(plotKey)] : []), ...(await Promise.all(accessories.map((a) => fromSite(a.url))))];
+  images.forEach((image, i) => form.append("image[]", image, `image-${i}.${image.type.split("/")[1]}`));
+
+  const response = await fetch("https://api.openai.com/v1/images/edits", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: form,
+    signal: AbortSignal.timeout(5 * 60 * 1000),
+  }).catch((cause) => {
+    throw new Error("Нет связи с OpenAI", { cause });
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error?.message ?? `OpenAI ответил ${response.status}`);
+  return `data:image/png;base64,${body.data[0].b64_json}`;
+}
+
+// Запускает генерацию, возвращает id задачи. Временные файлы (макет, фото участка) удаляются после.
+function startVisualization(input) {
+  const id = randomUUID();
+  jobs.set(id, { status: "pending" });
+  setTimeout(() => jobs.delete(id), JOB_TTL).unref();
+  generate(input)
+    .then((image) => jobs.set(id, { status: "done", image }))
+    .catch((error) => {
+      console.error("Ошибка визуализации:", error);
+      jobs.set(id, { status: "error", message: error.message });
+    })
+    .finally(() => Promise.all([input.mockupKey, input.plotKey].filter(Boolean).map(deleteFileFromS3)).catch(console.error));
+  return id;
+}
+
+const visualizationJob = (id) => jobs.get(id);
+
+module.exports = { startVisualization, visualizationJob, buildPrompt, SITE_IMAGES };
