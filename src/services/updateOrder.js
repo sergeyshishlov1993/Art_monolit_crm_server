@@ -4,6 +4,7 @@ const { deleteFileFromS3 } = require("./photoService");
 const { handleOrderMaterials } = require("../services/materialService");
 const { sendOrderUpdateMessage } = require("../services/notificationService");
 const { orderTotals } = require("../utils/orderTotals");
+const { syncPaid } = require("./payments");
 const {
   handleOrderDeads,
   handleOrderServices,
@@ -70,8 +71,10 @@ async function updateOrder(
     }
 
     // Статус меняется только через change-status-order; номер и связь с просчётом не правятся.
-    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, ...fields } = orderData;
+    // Оплаченное меняют только оплаты (services/payments): prepayment из формы не берём.
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, ...fields } = orderData;
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
+    await syncPaid(order, transaction);
     await deleteRelatedData(id, transaction);
 
     await handleOrderDeads(orderDeads, id, transaction);

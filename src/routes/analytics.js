@@ -1,6 +1,7 @@
 const express = require("express");
 const { QueryTypes } = require("sequelize");
-const { sequelize } = require("../models");
+const { sequelize, models } = require("../models");
+const { findStuckOrders, stuckDays } = require("../services/stuckOrders");
 const { wrap } = require("../middleware/auth");
 const { statusOptions } = require("../services/statusService");
 
@@ -20,12 +21,15 @@ router.get("/", wrap(async (req, res) => {
   const CALCS = "FROM PreOrders p LEFT JOIN Orders o ON o.preOrderId = p.id WHERE p.createdAt BETWEEN :from AND :to";
   const CALC_SUM = "COALESCE(SUM(p.totalPrice), 0)";
   const REVENUE = "COALESCE(SUM(o.totalPrice - COALESCE(o.sale, 0)), 0)";
-  // Получено: у оплаченных — вся сумма, у остальных — предоплата. Остаток считаем заново: сохранённый pay бывал устаревшим.
-  const RECEIVED = "COALESCE(SUM(CASE WHEN o.paidAt IS NULL THEN COALESCE(o.prepayment, 0) ELSE o.totalPrice - COALESCE(o.sale, 0) END), 0)";
+  // Получено = сумма оплат заказа (её держит Orders.prepayment, см. services/payments).
+  const RECEIVED = "COALESCE(SUM(o.prepayment), 0)";
+  // Себестоимость — закупка камня со склада (строка склада хранит свою цену); ручные материалы без закупки.
+  const COST = `FROM Orders o JOIN OrderMaterials om ON om.parentId = o.id LEFT JOIN Warehouses w ON w.id = om.warehouseId
+    WHERE o.createdAt BETWEEN :from AND :to AND (o.status IS NULL OR o.status <> 'cancelled')`;
   const TEXT = ["name", "id", "month", "status"];
   const num = (rows) => rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TEXT.includes(k) ? v : Number(v)])));
 
-  const [[totals], byMonth, byStore, bySource, statuses, [calcTotals], calcByStore, calcBySource, orders, calculations, ai, users] = await Promise.all([
+  const [[totals], byMonth, byStore, bySource, statuses, [calcTotals], calcByStore, calcBySource, orders, calculations, ai, users, costs, byReason, stuck] = await Promise.all([
     q(`SELECT COUNT(*) AS orders, ${REVENUE} AS revenue, ${RECEIVED} AS received, SUM(o.paidAt IS NOT NULL) AS paid ${ORDERS}`),
     q(`SELECT DATE_FORMAT(o.createdAt, '%Y-%m') AS month, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY 1 ORDER BY 1`),
     q(`SELECT COALESCE(NULLIF(o.storeAddress, ''), 'Не указан') AS name, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY 1 ORDER BY revenue DESC`),
@@ -33,22 +37,27 @@ router.get("/", wrap(async (req, res) => {
     // По статусам — все заказы периода, отменённые тоже.
     q(`SELECT o.status AS status, COUNT(*) AS orders, ${REVENUE} AS revenue ${PERIOD} GROUP BY o.status`),
     q(`SELECT COUNT(*) AS count, ${CALC_SUM} AS sum, COUNT(o.id) AS converted,
-       COALESCE(SUM(CASE WHEN o.id IS NULL THEN 0 ELSE p.totalPrice END), 0) AS convertedSum ${CALCS}`),
+       COALESCE(SUM(CASE WHEN o.id IS NULL THEN 0 ELSE p.totalPrice END), 0) AS convertedSum,
+       SUM(p.rejectedAt IS NOT NULL AND o.id IS NULL) AS rejected ${CALCS}`),
     q(`SELECT COALESCE(NULLIF(p.storeAddress, ''), 'Не указан') AS name, COUNT(*) AS orders, ${CALC_SUM} AS revenue ${CALCS} GROUP BY 1 ORDER BY revenue DESC`),
     q(`SELECT COALESCE(NULLIF(p.source, ''), 'Не указан') AS name, COUNT(*) AS orders, ${CALC_SUM} AS revenue ${CALCS} GROUP BY 1 ORDER BY orders DESC`),
     q(`SELECT o.managerId AS id, COUNT(*) AS orders, ${REVENUE} AS revenue ${ORDERS} GROUP BY o.managerId`),
     q(`SELECT p.managerId AS id, COUNT(*) AS calculations, ${CALC_SUM} AS calculationsSum, COUNT(o.id) AS converted ${CALCS} GROUP BY p.managerId`),
     q("SELECT a.userId AS id, COUNT(*) AS aiGenerations, COALESCE(SUM(a.costUsd), 0) AS aiCost FROM AiUsages a WHERE a.createdAt BETWEEN :from AND :to GROUP BY a.userId"),
     q("SELECT id, name, isOwner FROM Users ORDER BY isOwner DESC, name"),
+    q(`SELECT o.managerId AS id, COALESCE(SUM(om.quantity * w.price), 0) AS cost, SUM(w.id IS NULL) AS uncosted ${COST} GROUP BY o.managerId`),
+    q(`SELECT p.rejectReason AS name, COUNT(*) AS orders, ${CALC_SUM} AS revenue ${CALCS} AND p.rejectedAt IS NOT NULL AND o.id IS NULL
+       GROUP BY 1 ORDER BY orders DESC`),
+    findStuckOrders(), // не зависит от периода: что застряло сейчас
   ]);
 
   // Строка на каждого пользователя (владелец тоже) + «Не указан» для заказов/просчётов без менеджера.
   const rows = new Map([...users.map((u) => [u.id, { id: u.id, name: u.isOwner ? `${u.name} (владелец)` : u.name }])]);
   const row = (id) => rows.get(id) ?? rows.set(id ?? null, { id: id ?? null, name: id ? "Удалённый пользователь" : "Не указан" }).get(id ?? null);
-  for (const list of [orders, calculations, ai]) for (const { id, ...rest } of num(list)) Object.assign(row(id), rest);
+  for (const list of [orders, calculations, ai, costs]) for (const { id, ...rest } of num(list)) Object.assign(row(id), rest);
   const managers = [...rows.values()].map((m) => ({
-    orders: 0, revenue: 0, calculations: 0, calculationsSum: 0, converted: 0, aiGenerations: 0, aiCost: 0, ...m,
-  }));
+    orders: 0, revenue: 0, calculations: 0, calculationsSum: 0, converted: 0, aiGenerations: 0, aiCost: 0, cost: 0, uncosted: 0, ...m,
+  })).map((m) => ({ ...m, margin: m.revenue - m.cost }));
   const order = Object.keys(statusOptions);
   const byStatus = num(statuses)
     .map(({ status, ...rest }) => ({ status, name: statusOptions[status] ?? "Без статуса", ...rest }))
@@ -63,6 +72,9 @@ router.get("/", wrap(async (req, res) => {
       received: Number(totals.received),
       awaiting: Number(totals.revenue) - Number(totals.received),
       paid: Number(totals.paid ?? 0),
+      cost: sum("cost"),
+      margin: Number(totals.revenue) - sum("cost"),
+      uncosted: sum("uncosted"), // строк материалов без закупочной цены (ручные или удалённые со склада)
       aiGenerations: sum("aiGenerations"),
       aiCost: sum("aiCost"),
     },
@@ -75,11 +87,59 @@ router.get("/", wrap(async (req, res) => {
       sum: Number(calcTotals.sum),
       converted: Number(calcTotals.converted),
       convertedSum: Number(calcTotals.convertedSum),
+      rejected: Number(calcTotals.rejected ?? 0),
+      byReason: num(byReason),
       byStore: num(calcByStore),
       bySource: num(calcBySource),
     },
     managers,
+    stuck,
+    stuckDays: stuckDays(),
   });
+}));
+
+// План продаж на месяц менеджерам и магазинам; факт — сумма заказов месяца (без отменённых).
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const monthRange = (month) => {
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01 00:00:00`, to: `${month}-${last} 23:59:59.999` };
+};
+
+router.get("/plan", wrap(async (req, res) => {
+  const month = String(req.query.month);
+  if (!MONTH.test(month)) return res.status(400).json({ message: "Месяц в формате ГГГГ-ММ" });
+  const q = (sql) => sequelize.query(sql, { replacements: monthRange(month), type: QueryTypes.SELECT });
+  const FACT = "COALESCE(SUM(o.totalPrice - COALESCE(o.sale, 0)), 0) AS fact FROM Orders o WHERE o.createdAt BETWEEN :from AND :to AND (o.status IS NULL OR o.status <> 'cancelled')";
+  const [users, stores, plans, byManager, byStore] = await Promise.all([
+    q("SELECT id, name, isOwner FROM Users ORDER BY isOwner DESC, name"),
+    models.Stores.findAll({ attributes: ["name"], order: [["name", "ASC"]] }),
+    models.SalesPlan.findAll({ where: { month } }),
+    q(`SELECT o.managerId AS id, ${FACT} GROUP BY o.managerId`),
+    q(`SELECT o.storeAddress AS id, ${FACT} GROUP BY o.storeAddress`),
+  ]);
+  const plan = (kind, key) => Number(plans.find((p) => p.kind === kind && p.targetKey === key)?.amount ?? 0);
+  const fact = (rows, key) => Number(rows.find((r) => r.id === key)?.fact ?? 0);
+  res.json({
+    month,
+    managers: users.map((u) => ({ key: u.id, name: u.isOwner ? `${u.name} (владелец)` : u.name, plan: plan("manager", u.id), fact: fact(byManager, u.id) })),
+    stores: stores.map(({ name }) => ({ key: name, name, plan: plan("store", name), fact: fact(byStore, name) })),
+  });
+}));
+
+// Пустая или нулевая сумма — убрать план.
+router.put("/plan", wrap(async (req, res) => {
+  const { month, kind, key } = req.body ?? {};
+  const amount = Number(String(req.body?.amount ?? "").replace(/\s/g, "").replace(",", "."));
+  if (!MONTH.test(String(month)) || !["manager", "store"].includes(kind) || !key || !Number.isFinite(amount) || amount < 0) {
+    return res.status(400).json({ message: "Нужны month (ГГГГ-ММ), kind (manager|store), key и сумма ≥ 0" });
+  }
+  const where = { month, kind, targetKey: String(key).slice(0, 255) };
+  if (amount > 0) {
+    const [row] = await models.SalesPlan.findOrCreate({ where, defaults: { ...where, amount } });
+    await row.update({ amount });
+  } else await models.SalesPlan.destroy({ where });
+  res.json({ message: "План сохранён" });
 }));
 
 module.exports = router;

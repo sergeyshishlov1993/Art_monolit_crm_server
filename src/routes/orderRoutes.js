@@ -15,6 +15,8 @@ const { deleteFileFromS3 } = require("../services/photoService");
 const { models } = require("../models");
 const { wrap, hasPermission, storeOf } = require("../middleware/auth");
 const { normalizeOrderMaterials } = require("../utils/orderTotals");
+const { paymentState, addPayment, deletePayment } = require("../services/payments");
+const { randomBytes } = require("crypto");
 
 const router = Router();
 
@@ -81,13 +83,27 @@ router.put("/change-status-order", wrap(async (req, res) => {
   res.status(200).json({ message: "Статус заказа обновлен", newStatus });
 }));
 
-// «Оплачен» — клиент доплатил остаток (для «Получено» в аналитике). Отменённый заказ не отмечается.
-router.put("/paid/:id", wrap(async (req, res) => {
+// Оплаты заказа (и архивного тоже: доплата бывает после архива). Ответ — новые оплачено/остаток/«Оплачен полностью».
+router.post("/:id/payments", wrap(async (req, res) => {
+  if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
+  const error = await addPayment(req.params.id, req.body ?? {});
+  if (error) return res.status(error.status).json({ message: error.message });
+  res.json(await paymentState(req.params.id));
+}));
+
+router.delete("/:id/payments/:paymentId", wrap(async (req, res) => {
+  if (!(await findOwnOrder(req, req.params.id))) return notFound(res);
+  const error = await deletePayment(req.params.id, req.params.paymentId);
+  if (error) return res.status(error.status).json({ message: error.message });
+  res.json(await paymentState(req.params.id));
+}));
+
+// Ссылка для клиента: статус и макет без входа в CRM. Токен создаётся один раз.
+router.post("/:id/public-link", wrap(async (req, res) => {
   const order = await findOwnOrder(req, req.params.id);
   if (!order) return notFound(res);
-  if (order.status === "cancelled") return res.status(409).json({ message: "Заказ отменён" });
-  await order.update({ paidAt: req.body?.paid ? new Date() : null });
-  res.json({ paidAt: order.paidAt });
+  if (!order.publicToken) await order.update({ publicToken: randomBytes(16).toString("hex") });
+  res.json({ token: order.publicToken });
 }));
 
 // Удаляет только несохранённую загрузку (фото убрали до сохранения заказа); сохранённые удаляет сохранение заказа.

@@ -8,6 +8,7 @@ const {
   OrderStatuses,
   OrderPhotoLinks,
   PreOrders,
+  OrderPayment,
 } = models;
 const {
   handleOrderMaterials,
@@ -26,6 +27,7 @@ const { selectStatus } = require("./statusService");
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
 const { orderTotals } = require("../utils/orderTotals");
+const { syncPaid } = require("./payments");
 
 async function createOrder(
   orderData,
@@ -71,6 +73,8 @@ async function createOrder(
         ...fields,
         ...orderTotals(orderData, orderMaterials, orderServices, orderWorks),
         status: "new",
+        statusChangedAt: new Date(),
+        publicToken: null,
         archivedAt: null,
         preOrderId: preOrderId || null,
         order_number: `${prefix}-${last}`,
@@ -81,6 +85,11 @@ async function createOrder(
       { parentId: order.id, new: true },
       { transaction }
     );
+    // Предоплата при создании — первая оплата заказа.
+    if (Number(order.prepayment) > 0) {
+      await OrderPayment.create({ orderId: order.id, amount: order.prepayment, paidAt: new Date() }, { transaction });
+    }
+    await syncPaid(order, transaction);
 
     await Promise.all([
       handleOrderDeads(orderDeads, order.id, transaction),
@@ -162,7 +171,8 @@ async function getOrderById(orderId) {
   try {
     return await Orders.findOne({
       where: { id: orderId },
-      include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks ],
+      include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks, OrderPayment ],
+      order: [[OrderPayment, "paidAt", "ASC"]],
     });
   } catch (error) {
     throw error;

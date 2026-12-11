@@ -1,7 +1,8 @@
 const express = require("express");
 const { wrap } = require("../middleware/auth");
 const { checkBotToken, parseChatIds } = require("../middleware/bots");
-const { getSetting, saveSettings } = require("../services/settings");
+const { getSetting, saveSettings, rejectReasons, DEFAULT_REJECT_REASONS } = require("../services/settings");
+const { stuckDays } = require("../services/stuckOrders");
 const { BASE_PROMPT } = require("../services/visualize");
 
 // «Настройки» владельца: токены ботов Telegram, разрешённые чаты, мастер-промт ИИ-фото.
@@ -17,12 +18,14 @@ router.get("/", wrap(async (req, res) => {
     allowedChatIds: getSetting("telegram.allowedChatIds"),
     masterPrompt: getSetting("ai.masterPrompt") || BASE_PROMPT,
     defaultMasterPrompt: BASE_PROMPT,
+    stuckDays: stuckDays(),
+    rejectReasons: rejectReasons(),
   });
 }));
 
 // Передаются только меняемые поля. Токен: новый — проверяем в Telegram; пустая строка — убрать из CRM.
 router.put("/", wrap(async (req, res) => {
-  const { tokens = {}, allowedChatIds, masterPrompt } = req.body ?? {};
+  const { tokens = {}, allowedChatIds, masterPrompt, stuckDays: days, rejectReasons: reasons } = req.body ?? {};
   const values = {};
 
   for (const name of BOTS) {
@@ -43,6 +46,17 @@ router.put("/", wrap(async (req, res) => {
   if (masterPrompt !== undefined) {
     const text = String(masterPrompt).trim().slice(0, 4000);
     values["ai.masterPrompt"] = text === BASE_PROMPT ? "" : text; // стандартный не храним
+  }
+
+  if (days !== undefined) {
+    const n = Number(days);
+    if (!Number.isInteger(n) || n < 1 || n > 365) return res.status(400).json({ message: "Порог застрявших — целое число дней от 1 до 365" });
+    values["orders.stuckDays"] = n === 7 ? "" : String(n); // 7 — стандарт, не храним
+  }
+  if (reasons !== undefined) {
+    if (!Array.isArray(reasons)) return res.status(400).json({ message: "Причины отказа — список" });
+    const list = [...new Set(reasons.map((r) => String(r).trim().slice(0, 100)).filter(Boolean))].slice(0, 30);
+    values["calc.rejectReasons"] = list.join("\n") === DEFAULT_REJECT_REASONS.join("\n") ? "" : list.join("\n");
   }
 
   await saveSettings(values);

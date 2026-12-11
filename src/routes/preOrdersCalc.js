@@ -7,6 +7,7 @@ const { PreOrders, PreOrderMaterials, PreOrderServices, PreOrderWorks } =
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
 const { wrap, storeOf } = require("../middleware/auth");
+const { rejectReasons } = require("../services/settings");
 
 // Пользователь с магазином работает только с просчётами своего магазина; чужой — как несуществующий.
 const scoped = (req) => storeOf(req.currentUser);
@@ -92,6 +93,24 @@ router.get("/", wrap(async (req, res) => {
   });
 }));
 
+// Список причин для кнопки «Отказ» (правится владельцем в «Настройках»).
+router.get("/reject-reasons", (req, res) => res.json({ reasons: rejectReasons() }));
+
+// «Отказ» по просчёту: причина + комментарий; пустая причина снимает отказ. Переведённый в заказ — не отказ.
+router.put("/reject/:id", wrap(async (req, res) => {
+  const preOrder = await PreOrders.findByPk(req.params.id);
+  if (!inStore(req, preOrder)) return notFound(res);
+  if (await models.Orders.count({ where: { preOrderId: preOrder.id } })) {
+    return res.status(409).json({ message: "Просчёт уже стал заказом" });
+  }
+  const reason = String(req.body?.reason ?? "").trim().slice(0, 100);
+  const comment = String(req.body?.comment ?? "").trim().slice(0, 500);
+  await preOrder.update(reason
+    ? { rejectedAt: preOrder.rejectedAt ?? new Date(), rejectReason: reason, rejectComment: comment || null }
+    : { rejectedAt: null, rejectReason: null, rejectComment: null });
+  res.json({ rejectedAt: preOrder.rejectedAt, rejectReason: preOrder.rejectReason, rejectComment: preOrder.rejectComment });
+}));
+
 router.get("/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const order = await PreOrders.findOne({
@@ -104,7 +123,9 @@ router.get("/:id", wrap(async (req, res) => {
 
 router.post("/create-preorder", wrap(async (req, res) => {
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
-  const preOrderData = { ...req.body.preOrderData, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  // Отказ ставится только кнопкой «Отказ».
+  const { rejectedAt, rejectReason, rejectComment, ...data } = req.body.preOrderData ?? {};
+  const preOrderData = { ...data, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
   const preOrder = await sequelize.transaction(async (transaction) => {
     const preOrder = await PreOrders.create(preOrderData, { transaction });
@@ -121,7 +142,7 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Менеджер просчёта при правке не меняется.
-  const { managerId, ...body } = req.body.preOrderData ?? {};
+  const { managerId, rejectedAt, rejectReason, rejectComment, ...body } = req.body.preOrderData ?? {};
   const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
 
   const preOrder = await PreOrders.findByPk(id);

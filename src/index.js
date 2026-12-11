@@ -21,6 +21,8 @@ app.get("/", (req, res) => res.send("Привет, мир!"));
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
 app.use("/auth", require("./routes/auth"));
+// Страница клиента по ссылке — без входа.
+app.use("/public/orders", require("./routes/publicOrder"));
 app.use("/arrival", authenticate, can("arrival"), require("./routes/arrival"));
 app.use("/defective", authenticate, can("defective"), require("./routes/defective"));
 app.use("/materials", authenticate, can("materials"), require("./routes/materials"));
@@ -61,7 +63,10 @@ if (require.main === module) {
   const appPort = process.env.APP_PORT || 8000;
   const settings = require("./services/settings");
   // Боты стартуют с токенами из «Настроек» (или .env); БД недоступна — только .env.
-  settings.loadSettings().catch((error) => console.error("Настройки не загружены:", error.message)).then(settings.applySettings);
+  settings.loadSettings().catch((error) => console.error("Настройки не загружены:", error.message)).then(() => {
+    settings.applySettings();
+    require("./services/stuckOrders").startStuckDigest();
+  });
   app.listen(appPort, () => console.log(`Приложение запущено на http://localhost:${appPort}`));
 }
 

@@ -13,6 +13,13 @@ const ENV = {
 
 const getSetting = (key) => cache.get(key) || process.env[ENV[key]] || "";
 
+// Причины отказа по просчёту (по строке); пусто в CRM — стандартный список.
+const DEFAULT_REJECT_REASONS = ["Дорого", "Ушёл к конкурентам", "Думает", "Не отвечает", "Другое"];
+const rejectReasons = () => {
+  const list = getSetting("calc.rejectReasons").split("\n").map((s) => s.trim()).filter(Boolean);
+  return list.length ? list : DEFAULT_REJECT_REASONS;
+};
+
 async function loadSettings() {
   for (const { key, value } of await models.Setting.findAll()) cache.set(key, value);
 }
@@ -28,6 +35,12 @@ async function saveSettings(values) {
   applySettings();
 }
 
+// Служебное значение без перезапуска ботов (например, день последней сводки).
+async function setSetting(key, value) {
+  await models.Setting.upsert({ key, value });
+  cache.set(key, value);
+}
+
 function applySettings() {
   configureBots({
     tokens: { status: getSetting("telegram.status"), orders: getSetting("telegram.orders"), warehouse: getSetting("telegram.warehouse") },
@@ -35,4 +48,4 @@ function applySettings() {
   });
 }
 
-module.exports = { getSetting, loadSettings, saveSettings, applySettings };
+module.exports = { getSetting, setSetting, rejectReasons, DEFAULT_REJECT_REASONS, loadSettings, saveSettings, applySettings };

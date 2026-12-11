@@ -44,7 +44,7 @@ async function updateOrderStatus(orderId, statuses, name) {
       await reverseCustomMaterial(materials, transaction);
     }
     await OrderStatuses.update(updateData, { where: { parentId: orderId }, transaction });
-    await order.update({ status: mainStatus }, { transaction });
+    await order.update({ status: mainStatus, ...(mainStatus !== order.status && { statusChangedAt: new Date() }) }, { transaction });
     return true;
   });
   if (!updated) return null;

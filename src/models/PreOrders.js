@@ -20,6 +20,9 @@ module.exports = (sequelize) => {
     isDraft: Sequelize.BOOLEAN,
     isPublic: Sequelize.BOOLEAN,
     managerId: Sequelize.CHAR(36), // кто создал просчёт
+    rejectedAt: Sequelize.DATE, // «Отказ»: клиент не купил
+    rejectReason: Sequelize.STRING(100),
+    rejectComment: Sequelize.STRING(500),
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,
