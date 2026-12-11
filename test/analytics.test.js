@@ -49,16 +49,20 @@ test("аналитика: выручка без скидки и отменённ
   await create(owner, { name: "B", storeAddress: "Космическая", source: "Instagram" }, { totalPrice: 500 });
   await create(owner, { name: "C", storeAddress: "Центр", source: "Google" }, { totalPrice: 9999, status: "cancelled" });
   await models.AiUsage.create({ userId: managerId, inputTokens: 1, outputTokens: 1, costUsd: 0.05 });
+  await models.PreOrders.create({ name: "П", totalPrice: 2000, storeAddress: "Центр", source: "Google", managerId, isDraft: true });
 
   assert.equal((await api.request("GET", `/owner/analytics?${period}`, { token: manager })).status, 403);
   assert.equal((await api.request("GET", "/owner/analytics?from=x&to=y", { token: owner })).status, 400);
-  const { totals, byStore, bySource, managers } = (await api.request("GET", `/owner/analytics?${period}`, { token: owner })).body;
+  const { totals, byStore, bySource, byStatus, calculations, managers } = (await api.request("GET", `/owner/analytics?${period}`, { token: owner })).body;
 
   assert.deepEqual([totals.revenue, totals.orders, totals.avgCheck, totals.aiGenerations, totals.aiCost], [1400, 2, 700, 1, 0.05]);
   assert.deepEqual(byStore.map((s) => [s.name, s.revenue]), [["Космическая", 1400]]);
   assert.deepEqual(bySource.map((s) => [s.name, s.orders]), [["Google", 1], ["Instagram", 1]]);
+  assert.deepEqual(byStatus.map((s) => [s.name, s.orders, s.revenue]), [["Новый", 2, 1400], ["Отменён", 1, 9999]]);
+  assert.deepEqual([calculations.count, calculations.sum, calculations.converted], [1, 2000, 0]);
+  assert.deepEqual(calculations.bySource.map((s) => [s.name, s.orders, s.revenue]), [["Google", 1, 2000]]);
   const me = managers.find((m) => m.id === managerId);
-  assert.deepEqual([me.orders, me.revenue, me.aiGenerations, me.aiCost], [1, 900, 1, 0.05]);
+  assert.deepEqual([me.orders, me.revenue, me.calculations, me.calculationsSum, me.aiGenerations, me.aiCost], [1, 900, 1, 2000, 1, 0.05]);
   assert.ok(managers.some((m) => m.name.endsWith("(владелец)") && m.revenue === 500));
 });
 

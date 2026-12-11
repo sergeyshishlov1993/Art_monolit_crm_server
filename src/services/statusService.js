@@ -53,4 +53,4 @@ async function updateOrderStatus(orderId, statuses, name) {
   return selectStatus(mainStatus);
 }
 
-module.exports = { selectStatus, updateOrderStatus, isValidStatuses };
+module.exports = { selectStatus, updateOrderStatus, isValidStatuses, statusOptions };
