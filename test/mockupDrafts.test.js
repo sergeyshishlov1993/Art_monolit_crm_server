@@ -102,3 +102,26 @@ test("визуализация: промпт — ясное небо, аксес
   assert.match(prompt, /Лампада \(image 3\), Лавка \(image 4\)/);
   assert.match(prompt, /лавка справа/);
 });
+
+test("быстрые фразы: общие для всех, без дублей, удаляет автор", async () => {
+  const add = (token, text) => api.request("POST", "/mockup-drafts/prompts", { token, body: { text } });
+  const { id } = (await add(manager, "  плитка вокруг ")).body.prompt;
+  assert.equal((await add(other, "плитка вокруг")).body.prompt.id, id); // та же фраза — не дублируется
+  assert.equal((await add(manager, "   ")).status, 400);
+
+  const template = (await api.request("POST", "/mockup-drafts/prompts", { token: manager, body: { title: " Стандарт ", text: "плитка вокруг" } })).body.prompt;
+  assert.notEqual(template.id, id); // шаблон с тем же текстом — отдельная запись
+
+  const list = (await api.request("GET", "/mockup-drafts/prompts", { token: other })).body.prompts;
+  assert.deepEqual(
+    list.filter((p) => [id, template.id].includes(p.id)).map((p) => [p.title, p.text, p.mine]),
+    [[null, "плитка вокруг", false], ["Стандарт", "плитка вокруг", false]],
+  );
+  assert.equal((await api.request("DELETE", `/mockup-drafts/prompts/${id}`, { token: other })).status, 404);
+  assert.equal((await api.request("DELETE", `/mockup-drafts/prompts/${id}`, { token: manager })).status, 200);
+});
+
+test("визуализация: в инструкции реальные размеры, цветник не раздувать", () => {
+  const { buildPrompt } = require("../src/services/visualize");
+  assert.match(buildPrompt({ hasPlot: false, accessories: [], prompt: "" }), /flower bed is about 100 × 50 cm[\s\S]*Never make the flower bed/);
+});

@@ -15,6 +15,8 @@ const BASE_PROMPT = [
   "Photorealistic photo for a client: the granite memorial from the first image installed on a grave at a cemetery.",
   "Keep the memorial exactly as in the first image: shape, proportions, stone colour, portrait, engraved text and ornaments. Do not add or change any text.",
   "Clear sunny weather, clean blue sky without clouds, soft natural daylight, realistic shadows, camera at eye level, slight 3/4 angle.",
+  "Keep realistic real-world proportions: the memorial stele is about 100–120 cm tall; a flower bed is about 100 × 50 cm, low, inside the grave border and not wider than the memorial base;",
+  "vases and lamps are 25–40 cm tall; a bench is about 100 cm long; paving covers a plot of about 2 × 2 m. Never make the flower bed or the accessories oversized.",
 ].join(" ");
 
 function buildPrompt({ hasPlot, accessories, prompt }) {

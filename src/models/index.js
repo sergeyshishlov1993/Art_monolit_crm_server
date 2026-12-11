@@ -35,6 +35,7 @@ models.UserRole = require("./UserRole")(sequelize, DataTypes);
 models.RolePermission = require("./RolePermission")(sequelize, DataTypes);
 models.Stores = require("./Stores")(sequelize, DataTypes);
 models.MockupDrafts = require("./MockupDrafts")(sequelize, DataTypes);
+models.MockupPrompts = require("./MockupPrompts")(sequelize, DataTypes);
 
 models.User.belongsToMany(models.Role, {
   through: models.UserRole,

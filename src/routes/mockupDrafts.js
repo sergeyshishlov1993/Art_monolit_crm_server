@@ -10,7 +10,7 @@ const { startVisualization, visualizationJob, SITE_IMAGES } = require("../servic
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
 const router = Router();
-const { MockupDrafts, User } = models;
+const { MockupDrafts, MockupPrompts, User } = models;
 const mine = (req) => (req.currentUser.isOwner ? {} : { userId: req.currentUser.id });
 const fields = ["name", "data"];
 // Удалять можно только файлы конструктора, не фото заказов.
@@ -57,6 +57,29 @@ router.post("/visualize", wrap(async (req, res) => {
     prompt: String(prompt ?? "").slice(0, 1000).trim(),
   });
   res.json({ id });
+}));
+
+// Быстрые фразы и шаблоны (с названием) для ИИ-фото — общие: сохранил один, пользуются все.
+// Удалить может автор или владелец.
+router.get("/prompts", wrap(async (req, res) => {
+  const prompts = await MockupPrompts.findAll({ attributes: ["id", "title", "text", "userId"], order: [["createdAt", "ASC"]], limit: 200 });
+  res.json({
+    prompts: prompts.map((p) => ({ id: p.id, title: p.title, text: p.text, mine: p.userId === req.currentUser.id || req.currentUser.isOwner })),
+  });
+}));
+
+router.post("/prompts", wrap(async (req, res) => {
+  const text = String(req.body?.text ?? "").trim().slice(0, 1000);
+  const title = String(req.body?.title ?? "").trim().slice(0, 60) || null;
+  if (!text) return res.status(400).json({ message: "Пустая фраза" });
+  const [prompt] = await MockupPrompts.findOrCreate({ where: { title, text }, defaults: { userId: req.currentUser.id } });
+  res.json({ prompt: { id: prompt.id, title: prompt.title, text: prompt.text, mine: true } });
+}));
+
+router.delete("/prompts/:id", wrap(async (req, res) => {
+  const removed = await MockupPrompts.destroy({ where: { ...mine(req), id: req.params.id } });
+  if (!removed) return res.status(404).json({ message: "Фраза не найдена" });
+  res.json({ message: "Фраза удалена" });
 }));
 
 router.get("/visualize/:id", wrap(async (req, res) => {
