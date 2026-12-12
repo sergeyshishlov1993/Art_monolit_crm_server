@@ -6,8 +6,12 @@ require("dotenv").config();
 
 const { s3Public, fileUrl: s3FileUrl } = require("./s3Config");
 const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
+const { Op } = require("sequelize");
+const { models } = require("./models");
 
 const app = express();
+// IP клиента из X-Forwarded-For — только если запрос пришёл от прокси на этой же машине (nginx).
+app.set("trust proxy", "loopback");
 
 // CORS_ORIGIN — список доменов фронта через запятую; не задан → открыт для всех (как было).
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? "*" }));
@@ -62,6 +66,17 @@ app.use((err, req, res, next) => {
   // Неверные данные (например, не число в денежном поле) — ошибка клиента, а не сервера
   if (err.name === "SequelizeValidationError") return res.status(400).json({ message: err.errors.map((e) => e.message).join("; ") });
   console.error(err);
+  // Журнал ошибок хранит 30 дней: старые записи удаляются при каждой новой.
+  const log = {
+    userId: req.user?.id ?? null,
+    method: req.method,
+    path: req.originalUrl.slice(0, 500),
+    message: String(err.message ?? err).slice(0, 1000),
+    stack: err.stack ?? null,
+  };
+  models.ErrorLog.destroy({ where: { createdAt: { [Op.lt]: new Date(Date.now() - 30 * 864e5) } } })
+    .then(() => models.ErrorLog.create(log))
+    .catch((error) => console.error("Журнал ошибок:", error.message));
   res.status(500).json({ message: "Ошибка сервера" });
 });
 

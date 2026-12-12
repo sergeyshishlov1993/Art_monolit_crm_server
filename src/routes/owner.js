@@ -157,4 +157,14 @@ router.delete("/delete-store/:id", wrap(async (req, res) => {
   res.status(200).json({ message: "Store deleted successfully" });
 }));
 
+// Журналы входов и ошибок — последние записи сверху.
+// ponytail: последние 500 без пагинации и без автоочистки; серверная пагинация — когда станет мало.
+router.get("/login-logs", wrap(async (req, res) => {
+  res.json(await models.LoginLog.findAll({ order: [["createdAt", "DESC"]], limit: 500 }));
+}));
+
+router.get("/error-logs", wrap(async (req, res) => {
+  res.json(await models.ErrorLog.findAll({ order: [["createdAt", "DESC"]], limit: 500 }));
+}));
+
 module.exports = router;

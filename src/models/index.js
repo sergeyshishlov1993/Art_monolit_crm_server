@@ -43,6 +43,8 @@ models.SalesPlan = require("./SalesPlan")(sequelize, DataTypes);
 models.Notification = require("./Notification")(sequelize, DataTypes);
 models.OrderLog = require("./OrderLog")(sequelize, DataTypes);
 models.OrderSubscriber = require("./OrderSubscriber")(sequelize, DataTypes);
+models.LoginLog = require("./LoginLog")(sequelize, DataTypes);
+models.ErrorLog = require("./ErrorLog")(sequelize, DataTypes);
 
 models.User.belongsToMany(models.Role, {
   through: models.UserRole,

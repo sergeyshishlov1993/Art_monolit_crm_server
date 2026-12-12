@@ -58,6 +58,7 @@ const ORDERS_WRITE = ["can_write_orders"];
 const CALC_READ = ["calculation", "can_write_orders"];
 const STOCK_READ = ["warehouse", "orders", "can_write_orders", "calculation"];
 const DRAFTS = ["orders", "can_write_orders", "calculation"];
+const DRAFTS_WRITE = ["can_write_orders", "calculation"]; // «Заказы» макеты только читает
 
 const ENDPOINTS = [
   // Сервис
@@ -103,19 +104,19 @@ const ENDPOINTS = [
   { group: "Просчёты", method: "DELETE", path: "/pre-orders/remove-order/:orderId", access: ["calculation"], params: "orderId — id просчёта", about: "Удалить просчёт с позициями.", returns: "{ message }" },
 
   // Конструктор
-  { group: "Конструктор", method: "GET", path: "/mockup-variants/site", access: ORDERS_READ, query: "category (single | double | complex | military | cross | accessories), search, page", about: "Каталог памятников и аксессуаров с сайта, по 24. Сайт недоступен — 502.", returns: "{ products, hasMore }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-variants/site", access: ORDERS_WRITE, query: "category (single | double | complex | military | cross | accessories), search, page", about: "Каталог памятников и аксессуаров с сайта, по 24. Сайт недоступен — 502.", returns: "{ products, hasMore }" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts", access: DRAFTS, query: "preOrderId? — макеты просчёта (с данными), иначе свои черновики", about: "Черновики макетов, до 200.", returns: "{ drafts: [{ id, name, previewUrl, author, updatedAt, mine, data? }] }" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", about: "Свой черновик (владельцу — любой).", returns: "{ draft }" },
-  { group: "Конструктор", method: "POST", path: "/mockup-drafts", access: DRAFTS, body: "{ draft: { name, data, preOrderId? } }", about: "Сохранить новый черновик.", returns: "{ draft: { id, updatedAt } }" },
-  { group: "Конструктор", method: "PUT", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", body: "{ draft: { name?, data? } }", about: "Обновить свой черновик.", returns: "{ draft: { id, updatedAt } }" },
-  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", about: "Удалить свой черновик и его фото.", returns: "{ message }" },
-  { group: "Конструктор", method: "POST", path: "/mockup-drafts/upload-url", access: DRAFTS, body: "{ fileName } — картинка", about: "Ссылка для загрузки фото макета или участка в S3 (mockups/…).", returns: "{ presignedUrl, fileUrl, fileKey }" },
-  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/photo", access: DRAFTS, query: "key — mockups/…", about: "Удалить загруженное фото конструктора.", returns: "{ message }" },
-  { group: "Конструктор", method: "POST", path: "/mockup-drafts/visualize", access: DRAFTS, body: "{ mockupKey, plotKey?, accessories?: до 8 [{ name, url }] с сайта, prompt? }", about: "Запустить ИИ-фото на кладбище (OpenAI). Нет ключа — 503.", returns: "{ id } — опрашивать /mockup-drafts/visualize/:id" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts", access: DRAFTS_WRITE, body: "{ draft: { name, data, preOrderId? } }", about: "Сохранить новый черновик.", returns: "{ draft: { id, updatedAt } }" },
+  { group: "Конструктор", method: "PUT", path: "/mockup-drafts/:id", access: DRAFTS_WRITE, params: "id черновика", body: "{ draft: { name?, data? } }", about: "Обновить свой черновик.", returns: "{ draft: { id, updatedAt } }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/:id", access: DRAFTS_WRITE, params: "id черновика", about: "Удалить свой черновик и его фото.", returns: "{ message }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/upload-url", access: DRAFTS_WRITE, body: "{ fileName } — картинка", about: "Ссылка для загрузки фото макета или участка в S3 (mockups/…).", returns: "{ presignedUrl, fileUrl, fileKey }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/photo", access: DRAFTS_WRITE, query: "key — mockups/…", about: "Удалить загруженное фото конструктора.", returns: "{ message }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/visualize", access: DRAFTS_WRITE, body: "{ mockupKey, plotKey?, accessories?: до 8 [{ name, url }] с сайта, prompt? }", about: "Запустить ИИ-фото на кладбище (OpenAI). Нет ключа — 503.", returns: "{ id } — опрашивать /mockup-drafts/visualize/:id" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts/visualize/:id", access: DRAFTS, params: "id генерации", about: "Состояние ИИ-фото; результат хранится 10 минут, потом 404.", returns: "{ status: pending } | { status: done, image } | { status: error, message }" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts/prompts", access: DRAFTS, about: "Быстрые фразы для ИИ-фото, общие для всех.", returns: "{ prompts: [{ id, title, text, mine }] }" },
-  { group: "Конструктор", method: "POST", path: "/mockup-drafts/prompts", access: DRAFTS, body: "{ text, title? }", about: "Сохранить фразу.", returns: "{ prompt }" },
-  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/prompts/:id", access: DRAFTS, params: "id фразы", about: "Удалить свою фразу (владельцу — любую).", returns: "{ message }" },
+  { group: "Конструктор", method: "POST", path: "/mockup-drafts/prompts", access: DRAFTS_WRITE, body: "{ text, title? }", about: "Сохранить фразу.", returns: "{ prompt }" },
+  { group: "Конструктор", method: "DELETE", path: "/mockup-drafts/prompts/:id", access: DRAFTS_WRITE, params: "id фразы", about: "Удалить свою фразу (владельцу — любую).", returns: "{ message }" },
 
   // Склад
   { group: "Склад", method: "GET", path: "/warehouse", access: STOCK_READ, query: "search — слова по названию и размерам", about: "Остатки склада.", returns: "{ warehouse }" },
@@ -139,6 +140,8 @@ const ENDPOINTS = [
   { group: "Расходники", method: "DELETE", path: "/materials/clear", access: ["materials"], about: "Очистить список.", returns: "{ message }" },
 
   // Владелец
+  { group: "Владелец", method: "GET", path: "/owner/login-logs", access: "owner", about: "Журнал входов за 30 дней: кто, когда, IP, гео. Последние 500.", returns: "[{ id, userId, name, success, ip, geo, userAgent, createdAt }]" },
+  { group: "Владелец", method: "GET", path: "/owner/error-logs", access: "owner", about: "Журнал ошибок сервера за 30 дней. Последние 500.", returns: "[{ id, userId, method, path, message, stack, createdAt }]" },
   { group: "Владелец", method: "GET", path: "/owner/users", access: "owner", about: "Сотрудники с ролями и правами.", returns: "[{ id, name, address, createdAt, roles }]" },
   { group: "Владелец", method: "POST", path: "/owner/create-user", access: "owner", body: "{ name, password, roleId?, address? }", about: "Добавить сотрудника.", returns: "{ user }" },
   { group: "Владелец", method: "PUT", path: "/owner/update-user/:id", access: "owner", params: "id", body: "{ name?, password?, roleId?, address? }", about: "Изменить сотрудника.", returns: "{ user }" },
