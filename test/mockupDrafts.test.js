@@ -24,7 +24,7 @@ const userWith = async (permissionIds) => {
 before(async () => {
   api = await startServer();
   owner = await api.login();
-  manager = await userWith(["orders"]);
+  manager = await userWith(["can_write_orders"]);
   other = await userWith(["can_write_orders"]);
 });
 after(() => api.stop());
