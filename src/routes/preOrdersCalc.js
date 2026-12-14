@@ -31,7 +31,7 @@ async function siteLead(id) {
       try { if (!["http:", "https:"].includes(new URL(productUrl).protocol)) throw new Error(); }
       catch { throw Object.assign(new Error("Сайт вернул некорректную ссылку на товар"), { status: 502 }); }
     }
-    for (const key of ["comment", "productTitle"]) if (raw[key] != null && typeof raw[key] !== "string") {
+    for (const key of ["comment", "productTitle", "productId", "productImageUrl"]) if (raw[key] != null && typeof raw[key] !== "string") {
       throw Object.assign(new Error("Сайт вернул некорректную заявку"), { status: 502 });
     }
     const attribution = {};
@@ -42,7 +42,11 @@ async function siteLead(id) {
     if (raw.city != null && typeof raw.city !== "string") throw Object.assign(new Error("Сайт вернул некорректную атрибуцию"), { status: 502 });
     const [firstName = "", ...rest] = raw.name.trim().split(/\s+/);
     const city = raw.city ?? null;
-    return { firstName, lastName: rest.join(" "), phone: raw.phone, comment: raw.comment ?? "", productTitle: raw.productTitle ?? "", productUrl, city, ...attribution };
+    // Товар с картинкой — его сразу открываем в конструкторе макета.
+    const product = raw.productId && raw.productImageUrl?.startsWith("https://")
+      ? { id: raw.productId, name: raw.productTitle ?? "", imageUrl: raw.productImageUrl }
+      : null;
+    return { firstName, lastName: rest.join(" "), phone: raw.phone, comment: raw.comment ?? "", productTitle: raw.productTitle ?? "", productUrl, city, ...attribution, product };
   } catch (error) {
     if (error.name === "AbortError") throw Object.assign(new Error("Сайт не ответил вовремя"), { status: 504 });
     if (!error.status) throw Object.assign(new Error("Не удалось связаться с сайтом"), { status: 502 });
@@ -201,8 +205,8 @@ router.post("/create-preorder", wrap(async (req, res) => {
     try { verifiedLead = await siteLead(siteLeadId); }
     catch (error) { return res.status(error.status || 502).json({ message: error.message || "Не удалось проверить заявку с сайта" }); }
   }
-  const { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } = verifiedLead ?? {};
-  const preOrderData = { ...data, ...(siteLeadId && { siteLeadId, siteLeadAttribution: { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } }), managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath, product } = verifiedLead ?? {};
+  const preOrderData = { ...data, ...(siteLeadId && { siteLeadId, siteLeadAttribution: { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath, product } }), managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
   let preOrder;
   try {
