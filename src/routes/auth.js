@@ -6,6 +6,7 @@ const { Op } = require("sequelize");
 const { models } = require("../models/index");
 const { authenticate, wrap } = require("../middleware/auth");
 const { User, RefreshToken, Role, Permission, LoginLog } = models;
+const { strike } = require("../middleware/ipBan");
 
 const router = express.Router();
 const SECRET_KEY = process.env.SECRET_KEY;
@@ -40,6 +41,8 @@ router.post("/login", wrap(async (req, res) => {
   const { name, password } = req.body;
   const attempt = failedLogins.get(name);
   if (attempt?.count >= MAX_ATTEMPTS && Date.now() - attempt.at < WINDOW_MS) {
+    strike(req, "login");
+    await logLogin(req, name, null, false);
     return res.status(429).json({ error: "Слишком много попыток, попробуйте через 15 минут" });
   }
 
@@ -50,6 +53,7 @@ router.post("/login", wrap(async (req, res) => {
 
   if (!user || !(await bcrypt.compare(password ?? "", user.password))) {
     failedLogins.set(name, { count: (attempt?.count ?? 0) + 1, at: Date.now() });
+    strike(req, "login");
     await logLogin(req, name, user, false);
     return res.status(401).json({ error: "Неверное имя или пароль" });
   }

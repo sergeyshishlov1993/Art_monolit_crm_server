@@ -6,12 +6,14 @@ require("dotenv").config();
 
 const { s3Public, fileUrl: s3FileUrl } = require("./s3Config");
 const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
+const { blockBanned, strike } = require("./middleware/ipBan");
 const { Op } = require("sequelize");
 const { models } = require("./models");
 
 const app = express();
 // IP клиента из X-Forwarded-For — только если запрос пришёл от прокси на этой же машине (nginx).
 app.set("trust proxy", "loopback");
+app.use(blockBanned);
 
 // CORS_ORIGIN — список доменов фронта через запятую; не задан → открыт для всех (как было).
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? "*" }));
@@ -62,7 +64,10 @@ app.post("/api/s3-presigned-url", authenticate, can("can_write_orders"), wrap(as
   res.json({ presignedUrl, fileUrl: s3FileUrl(fileKey), fileKey });
 }));
 
-app.use((req, res) => res.status(404).json({ message: "Не найдено" }));
+app.use((req, res) => {
+  strike(req, "notFound");
+  res.status(404).json({ message: "Не найдено" });
+});
 // Детали ошибки — только в лог, клиенту не отдаём.
 app.use((err, req, res, next) => {
   // Неверные данные (например, не число в денежном поле) — ошибка клиента, а не сервера
