@@ -47,6 +47,7 @@ router.get("/", wrap(async (req, res) => {
       utmSource: lead.utmSource,
       utmCampaign: lead.utmCampaign,
       productTitle: lead.product?.title ?? null,
+      productImageUrl: lead.product?.images?.[0]?.url?.startsWith("https://") ? lead.product.images[0].url : null,
       preOrderId: preOrderOf[lead.id] ?? null,
     })),
     total: data.total,

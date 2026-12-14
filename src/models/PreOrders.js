@@ -8,6 +8,7 @@ module.exports = (sequelize) => {
       primaryKey: true,
       defaultValue: Sequelize.UUIDV4,
     },
+    number: Sequelize.INTEGER, // постоянный номер, ставит БД (AUTO_INCREMENT); не задаётся из запроса
     first_name: Sequelize.STRING,
     second_name: Sequelize.STRING,
     phone: Sequelize.STRING,

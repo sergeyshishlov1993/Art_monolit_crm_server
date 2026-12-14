@@ -70,3 +70,15 @@ test("site lead already linked in another store returns 404 without lead details
   assert.equal(hidden.status, 404);
   assert.equal(hidden.body.lead, undefined);
 });
+
+test("просчёт получает постоянный номер, его нельзя задать или сменить", async () => {
+  const create = (body) => api.request("POST", "/pre-orders/create-preorder", { token: manager, body: { preOrderData: { isDraft: true, ...body } } });
+  const a = (await create({ number: 999 })).body.preOrder;
+  const b = (await create({})).body.preOrder;
+  assert.ok(Number.isInteger(a.number));
+  assert.equal(b.number, a.number + 1);
+  await api.request("PUT", `/pre-orders/update-preorder/${a.id}`, { token: manager, body: { preOrderData: { number: 1 } } });
+  assert.equal((await models.PreOrders.findByPk(a.id)).number, a.number);
+  const found = await api.request("GET", `/pre-orders?search=${b.number}`, { token: manager });
+  assert.ok(found.body.orders.some((p) => p.id === b.id));
+});

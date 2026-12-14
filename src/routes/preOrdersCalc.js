@@ -99,6 +99,7 @@ router.get("/", wrap(async (req, res) => {
 
   if (search) {
     where[Op.or] = [
+      ...(/^\d+$/.test(search) ? [{ number: Number(search) }] : []),
       { phone: { [Op.like]: `%${search}%` } },
       { first_name: { [Op.like]: `%${search}%` } },
       { second_name: { [Op.like]: `%${search}%` } },
@@ -213,7 +214,9 @@ router.post("/create-preorder", wrap(async (req, res) => {
   let preOrder;
   try {
     preOrder = await sequelize.transaction(async (transaction) => {
-      const created = await PreOrders.create(preOrderData, { transaction });
+      const { number, ...fields } = preOrderData; // номер ставит БД
+      const created = await PreOrders.create(fields, { transaction });
+      await created.reload({ transaction });
       await handlePreOrderItems(preOrderMaterials, created.id, transaction, PreOrderMaterials);
       await handlePreOrderItems(preOrderServices, created.id, transaction, PreOrderServices);
       await handlePreOrderItems(preOrderWorks, created.id, transaction, PreOrderWorks);
@@ -240,7 +243,7 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Менеджер просчёта при правке не меняется.
-  const { managerId, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...body } = req.body.preOrderData ?? {};
+  const { managerId, number, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...body } = req.body.preOrderData ?? {};
   const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
 
   const preOrder = await PreOrders.findByPk(id);

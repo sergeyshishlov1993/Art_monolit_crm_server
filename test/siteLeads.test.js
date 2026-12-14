@@ -8,7 +8,7 @@ const { models } = require("../src/models");
 let api, owner, manager, noCalculation, originalFetch;
 const calls = [];
 const leadId = randomUUID();
-const siteLead = { id: leadId, number: 7, createdAt: "2026-12-14T10:00:00.000Z", name: "Іван", phone: "+380501234567", message: "Ціна?", source: "product_page", status: "NEW", adminComment: null, city: "cherkasy", utmSource: "meta", utmCampaign: "cherkasy_10", product: { title: "Пам'ятник 168" } };
+const siteLead = { id: leadId, number: 7, createdAt: "2026-12-14T10:00:00.000Z", name: "Іван", phone: "+380501234567", message: "Ціна?", source: "product_page", status: "NEW", adminComment: null, city: "cherkasy", utmSource: "meta", utmCampaign: "cherkasy_10", product: { title: "Пам'ятник 168", images: [{ url: "https://cdn.example/168.webp" }] } };
 
 before(async () => {
   api = await startServer();
@@ -48,6 +48,7 @@ test("список заявок: права, фильтры к сайту и п�
   assert.equal(calls.at(-1).auth, "Bearer test-secret");
   assert.equal(res.body.items[0].preOrderId, preOrder.id);
   assert.equal(res.body.items[0].productTitle, "Пам'ятник 168");
+  assert.equal(res.body.items[0].productImageUrl, "https://cdn.example/168.webp");
 
   await api.request("GET", "/site-leads?status=BOGUS", { token: manager });
   assert.equal(new URL(calls.at(-1).url).searchParams.has("status"), false);
