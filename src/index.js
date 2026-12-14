@@ -40,6 +40,8 @@ app.use("/owner", authenticate, (req, res, next) => (req.method === "GET" && req
 // Просчёты читает и тот, кто пишет заказы (перевод просчёта идёт через /orders/create).
 app.use("/pre-orders", authenticate, perm(["calculation", "can_write_orders"], ["calculation"]), require("./routes/preOrdersCalc"));
 // Склад читают страницы заказов (выбор материалов); менять — только с правом склада.
+// Миниатюра памятника по ссылке на сайт — для списков и карточек заказов и просчётов.
+app.use("/site-products", authenticate, can("orders", "can_write_orders", "calculation"), require("./routes/siteProducts"));
 // Заявки с сайта: список и статусы (хранятся на сайте).
 app.use("/site-leads", authenticate, can("calculation"), require("./routes/siteLeads"));
 // Готовые памятники с сайта для конструктора макета.

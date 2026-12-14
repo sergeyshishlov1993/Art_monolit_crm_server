@@ -93,6 +93,8 @@ const ENDPOINTS = [
   { group: "Заказы", method: "DELETE", path: "/orders/remove-order/:orderId", access: ORDERS_WRITE, params: "orderId", about: "Старый адрес архивации — делает то же, что /orders/archive.", returns: "{ success, message }" },
   { group: "Заказы", method: "POST", path: "/api/s3-presigned-url", access: ORDERS_WRITE, body: "{ fileName }", about: "Ссылка для загрузки фото заказа прямо в S3 (5 минут).", returns: "{ presignedUrl, fileUrl, fileKey }" },
 
+  // Миниатюра товара
+  { group: "Заявки с сайта", method: "GET", path: "/site-products/thumb", access: ["orders", "can_write_orders", "calculation"], query: "url — ссылка на товар art-monolit.com.ua/catalog/…", about: "Название и главное фото товара сайта по ссылке. Кэш на час. Чужая ссылка или нет товара — 404, сайт недоступен — 502.", returns: "{ title, imageUrl }" },
   // Заявки с сайта
   { group: "Заявки с сайта", method: "GET", path: "/site-leads", access: ["calculation"], query: "status (NEW | IN_PROGRESS | DONE | CANCELED), search, page", about: "Заявки с сайта из его API. Сотрудник магазина с привязкой к городу видит только свой город. preOrderId — уже созданный просчёт.", returns: "{ items: [{ id, number, createdAt, name, phone, message, source, status, adminComment, city, utmSource, utmCampaign, productTitle, preOrderId }], total, page, totalPages }" },
   { group: "Заявки с сайта", method: "PUT", path: "/site-leads/:id", access: ["calculation"], params: "id — UUID заявки сайта", body: "{ status?, adminComment? }", about: "Сменить статус или комментарий заявки на сайте. Создание просчёта из новой заявки само ставит IN_PROGRESS.", returns: "{ status, adminComment }" },
