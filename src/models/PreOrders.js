@@ -26,6 +26,8 @@ module.exports = (sequelize) => {
     callbackAt: Sequelize.DATE, // «Перезвонить»: когда напомнить менеджеру
     callbackNotifiedAt: Sequelize.DATE,
     callbackUserId: Sequelize.CHAR(36), // кто поставил «Перезвонить» — ему и напоминание
+    siteLeadId: { type: Sequelize.UUID, allowNull: true, unique: true },
+    siteLeadAttribution: Sequelize.JSON,
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

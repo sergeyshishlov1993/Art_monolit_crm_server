@@ -6,8 +6,51 @@ const { PreOrders, PreOrderMaterials, PreOrderServices, PreOrderWorks } =
   models;
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
-const { wrap, storeOf } = require("../middleware/auth");
+const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function siteLead(id) {
+  const base = (process.env.SITE_API_URL || "https://art-monolit.com.ua/api").replace(/\/$/, "");
+  if (!process.env.CRM_INTEGRATION_TOKEN) throw Object.assign(new Error("Не настроен токен CRM-интеграции"), { status: 503 });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${base}/leads/crm/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${process.env.CRM_INTEGRATION_TOKEN || ""}` },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw Object.assign(new Error("Не удалось получить заявку с сайта"), { status: response.status === 404 ? 404 : 502 });
+    const raw = await response.json();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.name !== "string" || typeof raw.phone !== "string") {
+      throw Object.assign(new Error("Сайт вернул некорректную заявку"), { status: 502 });
+    }
+    const productUrl = raw.productUrl == null || raw.productUrl === "" ? "" : raw.productUrl;
+    if (typeof productUrl !== "string") throw Object.assign(new Error("Сайт вернул некорректную ссылку на товар"), { status: 502 });
+    if (productUrl) {
+      try { if (!["http:", "https:"].includes(new URL(productUrl).protocol)) throw new Error(); }
+      catch { throw Object.assign(new Error("Сайт вернул некорректную ссылку на товар"), { status: 502 }); }
+    }
+    for (const key of ["comment", "productTitle"]) if (raw[key] != null && typeof raw[key] !== "string") {
+      throw Object.assign(new Error("Сайт вернул некорректную заявку"), { status: 502 });
+    }
+    const attribution = {};
+    for (const key of ["utmSource", "utmMedium", "utmCampaign", "utmContent", "entryPath"]) {
+      if (raw[key] != null && typeof raw[key] !== "string") throw Object.assign(new Error("Сайт вернул некорректную атрибуцию"), { status: 502 });
+      attribution[key] = raw[key] ?? null;
+    }
+    if (raw.city != null && typeof raw.city !== "string") throw Object.assign(new Error("Сайт вернул некорректную атрибуцию"), { status: 502 });
+    const [firstName = "", ...rest] = raw.name.trim().split(/\s+/);
+    const city = raw.city ?? null;
+    return { firstName, lastName: rest.join(" "), phone: raw.phone, comment: raw.comment ?? "", productTitle: raw.productTitle ?? "", productUrl, city, ...attribution };
+  } catch (error) {
+    if (error.name === "AbortError") throw Object.assign(new Error("Сайт не ответил вовремя"), { status: 504 });
+    if (!error.status) throw Object.assign(new Error("Не удалось связаться с сайтом"), { status: 502 });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Пользователь с магазином работает только с просчётами своего магазина; чужой — как несуществующий.
 const scoped = (req) => storeOf(req.currentUser);
@@ -96,6 +139,21 @@ router.get("/", wrap(async (req, res) => {
 // Список причин для кнопки «Отказ» (правится владельцем в «Настройках»).
 router.get("/reject-reasons", (req, res) => res.json({ reasons: rejectReasons() }));
 
+router.get("/site-lead/:id", can("calculation"), wrap(async (req, res) => {
+  const { id } = req.params;
+  if (!UUID.test(id)) return res.status(400).json({ message: "Неверный ID заявки" });
+  const saved = await PreOrders.findOne({ where: { siteLeadId: id } });
+  if (saved) {
+    if (!inStore(req, saved)) return notFound(res);
+    return res.json({ preOrderId: saved.id, lead: null });
+  }
+  try {
+    return res.json({ preOrderId: null, lead: await siteLead(id) });
+  } catch (error) {
+    return res.status(error.status || 502).json({ message: error.message || "Не удалось получить заявку с сайта" });
+  }
+}));
+
 // «Отказ» по просчёту: причина + комментарий; пустая причина снимает отказ. Переведённый в заказ — не отказ.
 router.put("/reject/:id", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
@@ -134,16 +192,35 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create-preorder", wrap(async (req, res) => {
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Отказ ставится только кнопкой «Отказ».
-  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, ...data } = req.body.preOrderData ?? {};
-  const preOrderData = { ...data, managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...data } = req.body.preOrderData ?? {};
+  if (siteLeadId != null && (typeof siteLeadId !== "string" || !UUID.test(siteLeadId))) return res.status(400).json({ message: "Неверный ID заявки" });
+  let verifiedLead;
+  if (siteLeadId) {
+    const saved = await PreOrders.findOne({ where: { siteLeadId } });
+    if (saved) return inStore(req, saved) ? res.json({ message: "Успішно створено передзамовлення", preOrder: saved }) : notFound(res);
+    try { verifiedLead = await siteLead(siteLeadId); }
+    catch (error) { return res.status(error.status || 502).json({ message: error.message || "Не удалось проверить заявку с сайта" }); }
+  }
+  const { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } = verifiedLead ?? {};
+  const preOrderData = { ...data, ...(siteLeadId && { siteLeadId, siteLeadAttribution: { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } }), managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
-  const preOrder = await sequelize.transaction(async (transaction) => {
-    const preOrder = await PreOrders.create(preOrderData, { transaction });
-    await handlePreOrderItems(preOrderMaterials, preOrder.id, transaction, PreOrderMaterials);
-    await handlePreOrderItems(preOrderServices, preOrder.id, transaction, PreOrderServices);
-    await handlePreOrderItems(preOrderWorks, preOrder.id, transaction, PreOrderWorks);
-    return preOrder;
-  });
+  let preOrder;
+  try {
+    preOrder = await sequelize.transaction(async (transaction) => {
+      const created = await PreOrders.create(preOrderData, { transaction });
+      await handlePreOrderItems(preOrderMaterials, created.id, transaction, PreOrderMaterials);
+      await handlePreOrderItems(preOrderServices, created.id, transaction, PreOrderServices);
+      await handlePreOrderItems(preOrderWorks, created.id, transaction, PreOrderWorks);
+      return created;
+    });
+  } catch (error) {
+    if (siteLeadId && error.name === "SequelizeUniqueConstraintError") {
+      const saved = await PreOrders.findOne({ where: { siteLeadId } });
+      if (saved && inStore(req, saved)) return res.json({ message: "Успішно створено передзамовлення", preOrder: saved });
+      if (saved) return notFound(res);
+    }
+    throw error;
+  }
 
   res.status(200).json({ message: "Успішно створено передзамовлення", preOrder });
 }));
@@ -152,7 +229,7 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Менеджер просчёта при правке не меняется.
-  const { managerId, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, ...body } = req.body.preOrderData ?? {};
+  const { managerId, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...body } = req.body.preOrderData ?? {};
   const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
 
   const preOrder = await PreOrders.findByPk(id);
