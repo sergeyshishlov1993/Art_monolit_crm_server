@@ -8,6 +8,7 @@ const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
 const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
+const { siteApi } = require("../services/siteApi");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function siteLead(id) {
@@ -46,7 +47,8 @@ async function siteLead(id) {
     const product = raw.productId && raw.productImageUrl?.startsWith("https://")
       ? { id: raw.productId, name: raw.productTitle ?? "", imageUrl: raw.productImageUrl }
       : null;
-    return { firstName, lastName: rest.join(" "), phone: raw.phone, comment: raw.comment ?? "", productTitle: raw.productTitle ?? "", productUrl, city, ...attribution, product };
+    const status = typeof raw.status === "string" ? raw.status : null;
+    return { firstName, lastName: rest.join(" "), phone: raw.phone, comment: raw.comment ?? "", productTitle: raw.productTitle ?? "", productUrl, city, ...attribution, product, status };
   } catch (error) {
     if (error.name === "AbortError") throw Object.assign(new Error("Сайт не ответил вовремя"), { status: 504 });
     if (!error.status) throw Object.assign(new Error("Не удалось связаться с сайтом"), { status: 502 });
@@ -226,6 +228,11 @@ router.post("/create-preorder", wrap(async (req, res) => {
     throw error;
   }
 
+  // Новую заявку с сайта, по которой сделали просчёт, переводим «В роботу». Сбой сайта просчёт не отменяет.
+  if (verifiedLead?.status === "NEW") {
+    siteApi(`/leads/crm/${siteLeadId}`, { method: "PUT", body: { status: "IN_PROGRESS" } })
+      .catch((error) => console.error("Не удалось сменить статус заявки сайта:", error.message));
+  }
   res.status(200).json({ message: "Успішно створено передзамовлення", preOrder });
 }));
 

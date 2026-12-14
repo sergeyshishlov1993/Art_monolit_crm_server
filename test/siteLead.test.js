@@ -5,8 +5,9 @@ const { startServer } = require("./helpers");
 const { models } = require("../src/models");
 
 let api, owner, manager, noCalculation, originalFetch, upstreamAuthorization;
+const upstreamCalls = [];
 const leadId = randomUUID();
-const lead = { name: "Іван Петренко Сидоров", phone: "+380501234567", comment: "Питання", productId: "3f6c1a2e-8b4d-4e7a-9c1f-2d5e6b7a8c9d", productTitle: "Пам'ятник", productImageUrl: "https://cdn.example/p.webp", productUrl: "https://art-monolit.com.ua/catalog/1", city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1" };
+const lead = { name: "Іван Петренко Сидоров", phone: "+380501234567", comment: "Питання", productId: "3f6c1a2e-8b4d-4e7a-9c1f-2d5e6b7a8c9d", productTitle: "Пам'ятник", productImageUrl: "https://cdn.example/p.webp", productUrl: "https://art-monolit.com.ua/catalog/1", city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1", status: "NEW" };
 
 before(async () => {
   api = await startServer();
@@ -23,6 +24,7 @@ before(async () => {
   global.fetch = (url, options) => {
     if (!String(url).startsWith("https://site.test/api/leads/crm/")) return originalFetch(url, options);
     upstreamAuthorization = options.headers.Authorization;
+    upstreamCalls.push({ method: options.method ?? "GET", url: String(url), body: options.body });
     return Promise.resolve(new Response(JSON.stringify(lead), { status: 200, headers: { "Content-Type": "application/json" } }));
   };
 });
@@ -33,7 +35,7 @@ test("site lead import checks calculation permission and normalizes upstream lea
   assert.equal((await api.request("GET", `/pre-orders/site-lead/${leadId}`)).status, 401);
   assert.equal((await api.request("GET", `/pre-orders/site-lead/${leadId}`, { token: noCalculation })).status, 403);
   const result = await api.request("GET", `/pre-orders/site-lead/${leadId}`, { token: manager });
-  assert.deepEqual(result.body, { preOrderId: null, lead: { firstName: "Іван", lastName: "Петренко Сидоров", phone: lead.phone, comment: lead.comment, productTitle: lead.productTitle, productUrl: lead.productUrl, city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1", product: { id: lead.productId, name: lead.productTitle, imageUrl: lead.productImageUrl } } });
+  assert.deepEqual(result.body, { preOrderId: null, lead: { firstName: "Іван", lastName: "Петренко Сидоров", phone: lead.phone, comment: lead.comment, productTitle: lead.productTitle, productUrl: lead.productUrl, city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1", product: { id: lead.productId, name: lead.productTitle, imageUrl: lead.productImageUrl }, status: "NEW" } });
   assert.equal(upstreamAuthorization, "Bearer test-secret");
   assert.equal(JSON.stringify(result.body).includes("test-secret"), false);
 });
@@ -46,6 +48,8 @@ test("site lead link is idempotent, scoped, and immutable", async () => {
   assert.equal(a.body.preOrder.id, b.body.preOrder.id);
   assert.deepEqual(a.body.preOrder.siteLeadAttribution, { city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1", product: { id: lead.productId, name: lead.productTitle, imageUrl: lead.productImageUrl } });
   assert.equal((await api.request("GET", `/pre-orders/site-lead/${leadId}`, { token: manager })).body.preOrderId, a.body.preOrder.id);
+  // Новая заявка переведена «В роботу» на сайте
+  assert.ok(upstreamCalls.some((c) => c.method === "PUT" && c.url.endsWith(`/leads/crm/${leadId}`) && JSON.parse(c.body).status === "IN_PROGRESS"));
   await api.request("PUT", `/pre-orders/update-preorder/${a.body.preOrder.id}`, { token: manager, body: { preOrderData: { siteLeadId: randomUUID() } } });
   assert.equal((await models.PreOrders.findByPk(a.body.preOrder.id)).siteLeadId, leadId);
   assert.equal((await api.request("POST", "/pre-orders/create-preorder", { token: noCalculation, body })).status, 403);
