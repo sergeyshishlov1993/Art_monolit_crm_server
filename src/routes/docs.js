@@ -77,6 +77,7 @@ const ENDPOINTS = [
   { group: "Страница клиента", method: "GET", path: "/public/offers/:token/preview", access: "public", params: "token — из ссылки на предложение", about: "Карточка ссылки для Telegram и других мессенджеров: название и картинка (ИИ-фото, иначе макет, иначе памятник с сайта). Открытием не считается.", returns: "HTML" },
   { group: "Колокольчик", method: "GET", path: "/notifications", access: "auth", about: "Последние 30 уведомлений текущего пользователя.", returns: "{ items, unread }" },
   { group: "Колокольчик", method: "PUT", path: "/notifications/read", access: "auth", body: "{ ids? } — без ids прочитать все", about: "Отметить прочитанными.", returns: "{ message }" },
+  { group: "Колокольчик", method: "DELETE", path: "/notifications", access: "auth", body: "{ ids? } — без ids удалить все", about: "Удалить уведомления текущего пользователя.", returns: "{ message }" },
 
   // Заказы
   { group: "Заказы", method: "GET", path: "/orders", access: ORDERS_READ, query: "page, per_page, status, source, search (номер, телефон, имя), startDate + endDate, storeAddress, archived=true", about: "Список заказов с позициями и фото. Сотрудник с магазином видит только свой.", returns: "{ orders, totalOrders, currentPage, perPage, totalPages }" },

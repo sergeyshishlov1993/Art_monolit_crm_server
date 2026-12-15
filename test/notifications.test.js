@@ -58,6 +58,25 @@ test("колокольчик: новый заказ — сотрудникам �
   assert.equal((await api.request("GET", "/notifications")).status, 401);
 });
 
+test("колокольчик: удалить одно и все, только свои", async () => {
+  const add = async (token, title) => {
+    const { id: userId } = JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
+    return (await models.Notification.create({ userId, type: "stuck", title })).id;
+  };
+  const a = await add(manager, "а");
+  await add(manager, "б");
+  const other = await add(seller, "чужое");
+  const titles = async (token) => (await bell(token)).items.map((n) => n.title).sort();
+
+  assert.equal((await api.request("DELETE", "/notifications", { body: {} })).status, 401);
+  await api.request("DELETE", "/notifications", { token: manager, body: { ids: [a, other] } });
+  assert.deepEqual([await titles(manager), await titles(seller)], [["б"], ["чужое"]]);
+  await api.request("DELETE", "/notifications", { token: manager, body: { ids: [] } });
+  assert.deepEqual(await titles(manager), ["б"]);
+  await api.request("DELETE", "/notifications", { token: manager, body: {} });
+  assert.deepEqual([await titles(manager), await titles(seller)], [[], ["чужое"]]);
+});
+
 test("клиент открыл ссылку: колокольчик менеджеру один раз, контакты и сайт на странице", async () => {
   const order = (await api.request("POST", "/orders/create", { token: manager, body: { ...items, orderData: { name: "Памятник", storeAddress: "Центр" } } })).body.order;
   assert.equal((await api.request("PUT", `/orders/update/${order.id}`, { token: manager, body: { ...items, orderData: { name: "Памятник", siteUrl: "art-monolit.com.ua/x" } } })).status, 400);

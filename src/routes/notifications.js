@@ -25,4 +25,11 @@ router.put("/read", wrap(async (req, res) => {
   res.json({ message: "Прочитано" });
 }));
 
+// ids — удалить эти; без ids — все. Повторно не придут: отметка «уже напомнили» хранится в заказе и просчёте.
+router.delete("/", wrap(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : null;
+  await models.Notification.destroy({ where: { userId: req.user.id, ...(ids && { id: { [Op.in]: ids } }) } });
+  res.json({ message: "Удалено" });
+}));
+
 module.exports = router;
