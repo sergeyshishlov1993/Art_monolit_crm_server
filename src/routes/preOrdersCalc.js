@@ -201,7 +201,7 @@ router.put("/:id/offer", wrap(async (req, res) => {
   const accessories = offers.accessoriesOf(req.body?.accessories);
   if (!offers.isKeys(mockups) || !offers.isKeys(photos)) return res.status(400).json({ message: "Неверные картинки предложения" });
   if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
-  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories });
+  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories: req.body?.accessories && accessories });
   res.json(await offers.offerState(preOrder));
 }));
 

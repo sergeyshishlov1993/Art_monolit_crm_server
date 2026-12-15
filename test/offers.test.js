@@ -91,6 +91,9 @@ test("аксессуары: с ИИ-фото попадают в предлож�
   const { token, accessories } = (await offer("PUT", id, { body: { accessories: [item(2)] } })).body;
   assert.deepEqual(accessories, [item(2)]);
   assert.deepEqual((await page(token)).body.accessories, [item(2)]);
+  const kept = (await offer("PUT", id, { body: {} })).body; // старая вкладка не присылает аксессуары
+  assert.deepEqual(kept.accessories, [item(2)]);
+  assert.deepEqual(kept.published.accessories, [item(2)]);
   for (const bad of [[{ name: "x", url: "https://evil.test/1.png" }], "x", [null]]) {
     assert.equal((await offer("PUT", id, { body: { accessories: bad } })).status, 400);
   }

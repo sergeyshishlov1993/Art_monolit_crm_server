@@ -36,6 +36,8 @@ async function offerState(preOrder) {
     product: preOrder.siteLeadAttribution?.product ?? null,
     total: rows.total, // сумма просчёта сейчас
     publishedTotal: offer?.data?.total ?? null, // сумма, которую видит клиент
+    // что сейчас видит клиент: форма сравнивает с отмеченным
+    published: offer?.data ? { product: !!offer.data.product, mockups: offer.data.mockups.length, photos: offer.data.photos, accessories: offer.data.accessories ?? [] } : null,
     publishedAt: offer?.publishedAt ?? null,
     openedAt: offer?.openedAt ?? null,
   };
@@ -70,10 +72,12 @@ async function removePhoto(preOrderId, key) {
 }
 
 // Отправить или обновить: ссылка остаётся прежней, содержимое — текущий сохранённый просчёт.
-async function publish(preOrder, { product, mockups, photos, accessories }) {
+// accessories не прислали (вкладка со старой версией CRM) — остаются выбранные раньше.
+async function publish(preOrder, { product, mockups, photos, accessories: chosen }) {
   const rows = await offerRows(preOrder.id);
   const old = await withOffer(preOrder.id, async (offer, transaction) => {
     const previous = offer.data;
+    const accessories = chosen ?? offer.accessories ?? [];
     const shown = offer.photos.filter((key) => photos.includes(key));
     const siteProduct = preOrder.siteLeadAttribution?.product;
     await offer.update({
