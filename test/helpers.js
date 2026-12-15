@@ -35,7 +35,7 @@ async function startServer() {
     await sequelize.close();
   };
 
-  return { request, login, stop };
+  return { base, request, login, stop };
 }
 
 module.exports = { startServer };

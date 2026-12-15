@@ -194,15 +194,28 @@ test("в заказ записывается, какие варианты про
   assert.deepEqual(made.body.order.variants, [2]);
 });
 
-test("баннер города: из заявки сайта подставляется сам, выбранный виден клиенту, чужое значение не принимаем", async () => {
+test("предпросмотр ссылки: картинка предложения, имя экранировано, открытием не считается", async () => {
   const { id } = await create();
-  assert.equal((await offer("GET", id)).body.city, null);
-  await models.PreOrders.update({ siteLeadAttribution: { city: "zaporizhzhia" } }, { where: { id } });
-  assert.equal((await offer("GET", id)).body.city, "zaporizhzhia");
+  await models.PreOrders.update({ name: '"><script>' }, { where: { id } });
+  const preview = async (token) => {
+    const res = await fetch(`${api.base}/public/offers/${token}/preview`);
+    return { status: res.status, text: await res.text() };
+  };
+  const image = (text) => text.match(/og:image" content="([^"]+)"/)[1];
 
-  const { token, published } = (await offer("PUT", id, { body: { city: "cherkasy" } })).body;
-  assert.equal(published.city, "cherkasy");
-  await offer("PUT", id, { body: {} }); // старая вкладка города не прислала
-  await offer("PUT", id, { body: { city: "<b>" } });
-  assert.equal((await page(token)).body.city, "cherkasy");
+  const { token } = (await offer("PUT", id, { body: {} })).body;
+  const empty = await preview(token);
+  assert.ok(image(empty.text).endsWith("/img/offer-banner.webp"));
+  assert.ok(!empty.text.includes('"><script>"'));
+  assert.ok(empty.text.includes("&quot;&gt;&lt;script&gt;"));
+
+  const [mockup, photo] = [key(), key()];
+  await offer("PUT", id, { body: { mockups: [mockup] } });
+  assert.ok(image((await preview(token)).text).endsWith(mockup));
+  await offer("POST", id, { path: "/photos", body: { key: photo } });
+  await offer("PUT", id, { body: { mockups: [mockup], photos: [photo] } });
+  assert.ok(image((await preview(token)).text).endsWith(photo));
+
+  assert.equal((await offer("GET", id)).body.openedAt, null);
+  assert.equal((await preview("0".repeat(32))).status, 404);
 });
