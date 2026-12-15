@@ -100,4 +100,10 @@ function startVisualization(input, userId) {
 
 const visualizationJob = (id) => jobs.get(id);
 
-module.exports = { startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT, SITE_IMAGES };
+// Аксессуары — только картинки каталога сайта: [{ name, url }]; иначе null.
+const siteAccessories = (list, max) =>
+  (list ?? []) instanceof Array && (list ?? []).every((a) => typeof a?.name === "string" && String(a.url).startsWith(SITE_IMAGES))
+    ? (list ?? []).slice(0, max).map((a) => ({ name: a.name.slice(0, 100), url: String(a.url) }))
+    : null;
+
+module.exports = { siteAccessories, startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT };

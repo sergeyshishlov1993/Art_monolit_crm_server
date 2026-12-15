@@ -2,12 +2,15 @@ const { randomBytes } = require("crypto");
 const { models, sequelize } = require("../models");
 const { fileUrl } = require("../s3Config");
 const { deleteFileFromS3 } = require("./photoService");
+const { siteAccessories } = require("./visualize");
 const { orderTotals, round2 } = require("../utils/orderTotals");
 
 // Картинки предложения загружает конструктор (mockup-drafts/upload-url).
 const IMAGE_KEY = /^mockups\/[0-9a-f-]{36}\.(png|jpe?g|webp)$/;
 const MAX_IMAGES = 10;
+const MAX_ACCESSORIES = 20;
 const isKeys = (keys) => Array.isArray(keys) && keys.length <= MAX_IMAGES && keys.every((key) => typeof key === "string" && IMAGE_KEY.test(key));
+const accessoriesOf = (list) => siteAccessories(list, MAX_ACCESSORIES); // null — не с сайта
 const removeFiles = (keys) => Promise.all(keys.map(deleteFileFromS3));
 
 // Строки таблицы для клиента; незаполненные «Выбрать» не показываем.
@@ -29,6 +32,7 @@ async function offerState(preOrder) {
   return {
     token: offer?.token ?? null,
     photos: (offer?.photos ?? []).map((key) => ({ key, url: fileUrl(key) })),
+    accessories: offer?.accessories ?? [],
     product: preOrder.siteLeadAttribution?.product ?? null,
     total: rows.total, // сумма просчёта сейчас
     publishedTotal: offer?.data?.total ?? null, // сумма, которую видит клиент
@@ -46,9 +50,12 @@ const withOffer = async (preOrderId, job) => {
   });
 };
 
-const addPhoto = (preOrderId, key) => withOffer(preOrderId, async (offer, transaction) => {
+// Аксессуары с ИИ-фото попадают и в предложение.
+const addPhoto = (preOrderId, key, accessories) => withOffer(preOrderId, async (offer, transaction) => {
   if (offer.photos.length >= MAX_IMAGES) return false;
-  if (!offer.photos.includes(key)) await offer.update({ photos: [...offer.photos, key] }, { transaction });
+  const chosen = offer.accessories ?? [];
+  const added = accessories.filter((a) => !chosen.some((c) => c.url === a.url));
+  await offer.update({ photos: [...new Set([...offer.photos, key])], accessories: [...chosen, ...added].slice(0, MAX_ACCESSORIES) }, { transaction });
   return true;
 });
 
@@ -63,7 +70,7 @@ async function removePhoto(preOrderId, key) {
 }
 
 // Отправить или обновить: ссылка остаётся прежней, содержимое — текущий сохранённый просчёт.
-async function publish(preOrder, { product, mockups, photos }) {
+async function publish(preOrder, { product, mockups, photos, accessories }) {
   const rows = await offerRows(preOrder.id);
   const old = await withOffer(preOrder.id, async (offer, transaction) => {
     const previous = offer.data;
@@ -72,7 +79,8 @@ async function publish(preOrder, { product, mockups, photos }) {
     await offer.update({
       token: offer.token ?? randomBytes(16).toString("hex"),
       publishedAt: new Date(),
-      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, ...rows },
+      accessories,
+      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, accessories, ...rows },
     }, { transaction });
     return previous && [...previous.mockups, ...previous.photos].filter((key) => ![...mockups, ...offer.photos].includes(key));
   });
@@ -86,4 +94,4 @@ async function removeOffer(preOrderId) {
   await removeFiles([...new Set([...offer.photos, ...(offer.data?.mockups ?? []), ...(offer.data?.photos ?? [])])]);
 }
 
-module.exports = { isKeys, offerState, addPhoto, removePhoto, publish, removeOffer };
+module.exports = { isKeys, accessoriesOf, offerState, addPhoto, removePhoto, publish, removeOffer };

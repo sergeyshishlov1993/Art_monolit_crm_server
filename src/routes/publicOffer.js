@@ -24,6 +24,7 @@ router.get("/:token", wrap(async (req, res) => {
 
   const { mockups, photos, ...data } = offer.data;
   res.json({
+    accessories: [], // в предложениях, отправленных до появления аксессуаров, их нет
     ...data,
     number: preOrder.number,
     mockups: mockups.map(fileUrl),

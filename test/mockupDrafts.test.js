@@ -73,7 +73,7 @@ test("фото конструктора: удаляется из хранили�
 });
 
 test("предварительный макет просчёта: виден всем по preOrderId вместе с макетом, менять может только автор", async () => {
-  const preOrderId = "11111111-2222-3333-4444-555555555555";
+  const { id: preOrderId } = await models.PreOrders.create({ name: "Просчёт", isDraft: true });
   const { id } = (await api.request("POST", "/mockup-drafts", { token: manager, body: { draft: { ...draft, preOrderId } } })).body.draft;
   await api.request("POST", "/mockup-drafts", { token: manager, body: { draft } }); // обычный черновик — не в списке просчёта
 

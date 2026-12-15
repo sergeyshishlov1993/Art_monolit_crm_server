@@ -5,12 +5,12 @@ const { models } = require("../models");
 const { s3Public, fileUrl } = require("../s3Config");
 const { wrap } = require("../middleware/auth");
 const { deleteFileFromS3 } = require("../services/photoService");
-const { startVisualization, visualizationJob, SITE_IMAGES } = require("../services/visualize");
+const { startVisualization, visualizationJob, siteAccessories } = require("../services/visualize");
 
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
 const router = Router();
-const { MockupDrafts, MockupPrompts, User } = models;
+const { MockupDrafts, MockupPrompts, PreOrders, User } = models;
 const mine = (req) => (req.currentUser.isOwner ? {} : { userId: req.currentUser.id });
 const fields = ["name", "data"];
 // Удалять можно только файлы конструктора, не фото заказов.
@@ -45,15 +45,14 @@ router.get("/", wrap(async (req, res) => {
 router.post("/visualize", wrap(async (req, res) => {
   if (!process.env.OPENAI_API_KEY) return res.status(503).json({ message: "Генерация не настроена: нет ключа OpenAI" });
   const { mockupKey, plotKey, prompt } = req.body ?? {};
-  const accessories = Array.isArray(req.body?.accessories) ? req.body.accessories.slice(0, 8) : [];
+  const accessories = siteAccessories(req.body?.accessories, 8);
   if (!MOCKUP_KEY.test(String(mockupKey)) || (plotKey && !MOCKUP_KEY.test(String(plotKey))))
     return res.status(400).json({ message: "Нет картинки макета" });
-  if (accessories.some((a) => typeof a?.name !== "string" || !String(a?.url).startsWith(SITE_IMAGES)))
-    return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
+  if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
   const id = startVisualization({
     mockupKey,
     plotKey: plotKey || null,
-    accessories: accessories.map((a) => ({ name: a.name.slice(0, 100), url: a.url })),
+    accessories,
     prompt: String(prompt ?? "").slice(0, 1000).trim(),
   }, req.currentUser.id);
   res.json({ id });
@@ -95,6 +94,8 @@ router.get("/:id", wrap(async (req, res) => {
 }));
 
 router.post("/", wrap(async (req, res) => {
+  const preOrderId = req.body.draft?.preOrderId;
+  if (preOrderId && !(await PreOrders.findByPk(preOrderId))) return res.status(404).json({ message: "Просчёт не найден" });
   const draft = await MockupDrafts.create({ ...req.body.draft, userId: req.currentUser.id }, { fields: [...fields, "userId", "preOrderId"] });
   res.json({ draft: { id: draft.id, updatedAt: draft.updatedAt } });
 }));

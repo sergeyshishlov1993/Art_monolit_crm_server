@@ -198,8 +198,10 @@ router.put("/:id/offer", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
   if (!inStore(req, preOrder)) return notFound(res);
   const { product, mockups = [], photos = [] } = req.body ?? {};
+  const accessories = offers.accessoriesOf(req.body?.accessories);
   if (!offers.isKeys(mockups) || !offers.isKeys(photos)) return res.status(400).json({ message: "Неверные картинки предложения" });
-  await offers.publish(preOrder, { product: !!product, mockups, photos });
+  if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
+  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories });
   res.json(await offers.offerState(preOrder));
 }));
 
@@ -207,7 +209,9 @@ router.post("/:id/offer/photos", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
   if (!inStore(req, preOrder)) return notFound(res);
   if (!offers.isKeys([req.body?.key])) return res.status(400).json({ message: "Неверная картинка" });
-  if (!(await offers.addPhoto(preOrder.id, req.body.key))) return res.status(409).json({ message: "В предложении уже 10 фото: удалите лишние" });
+  const accessories = offers.accessoriesOf(req.body.accessories);
+  if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
+  if (!(await offers.addPhoto(preOrder.id, req.body.key, accessories))) return res.status(409).json({ message: "В предложении уже 10 фото: удалите лишние" });
   res.json(await offers.offerState(preOrder));
 }));
 

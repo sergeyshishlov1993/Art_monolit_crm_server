@@ -82,6 +82,26 @@ test("первое открытие — менеджеру один раз", asy
   assert.match(list[0].title, /^Клиент открыл предложение: просчёт №\d+ — Памятник$/);
 });
 
+test("аксессуары: с ИИ-фото попадают в предложение, клиент видит отправленные, чужие ссылки нельзя", async () => {
+  const { id } = await create();
+  const item = (n) => ({ name: `Ваза ${n}`, url: `https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/${n}.webp` });
+  await offer("POST", id, { path: "/photos", body: { key: key(), accessories: [item(1)] } });
+  const state = (await offer("POST", id, { path: "/photos", body: { key: key(), accessories: [item(1), item(2)] } })).body;
+  assert.deepEqual(state.accessories, [item(1), item(2)]);
+  const { token, accessories } = (await offer("PUT", id, { body: { accessories: [item(2)] } })).body;
+  assert.deepEqual(accessories, [item(2)]);
+  assert.deepEqual((await page(token)).body.accessories, [item(2)]);
+  for (const bad of [[{ name: "x", url: "https://evil.test/1.png" }], "x", [null]]) {
+    assert.equal((await offer("PUT", id, { body: { accessories: bad } })).status, 400);
+  }
+});
+
+test("макет нельзя привязать к несуществующему просчёту", async () => {
+  const draft = (preOrderId) => api.request("POST", "/mockup-drafts", { token: west, body: { draft: { name: "Макет", data: {}, preOrderId } } });
+  assert.equal((await draft("id")).status, 404);
+  assert.equal((await draft((await create()).id)).status, 200);
+});
+
 test("права, чужой магазин, неверные картинки и ссылка", async () => {
   const { id } = await create();
   assert.equal((await offer("GET", id, { token: east })).status, 404);
