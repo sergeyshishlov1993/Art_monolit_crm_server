@@ -54,6 +54,8 @@ async function createOrder(
       await preOrder.update({ isDraft: false, isPublic: true }, { transaction });
       // Продажа засчитывается автору просчёта.
       if (preOrder.managerId) orderData = { ...orderData, managerId: preOrder.managerId };
+      // Заказ остаётся в магазине просчёта, даже если переводит владелец.
+      if (preOrder.storeAddress) orderData = { ...orderData, storeAddress: preOrder.storeAddress };
     }
 
     const prefix = orderData.storeAddress ? orderData.storeAddress.slice(0, 2).toLowerCase() : "xx";
@@ -81,6 +83,7 @@ async function createOrder(
       },
       { transaction }
     );
+    transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: создан`;
     await OrderStatuses.create(
       { parentId: order.id, new: true },
       { transaction }
@@ -97,7 +100,7 @@ async function createOrder(
       handleOrderWorks(orderWorks, order.id, transaction),
       handleOrderServices(orderServices, order.id, transaction),
       handleOrderPhotos(
-        [...(rowsPhotos?.carvings || []), ...(rowsPhotos?.artistic || []), ...(rowsPhotos?.mockups || [])],
+        [...(rowsPhotos?.carvings || []), ...(rowsPhotos?.artistic || []), ...(rowsPhotos?.mockups || []), ...(rowsPhotos?.installed || [])],
         order.id,
         transaction
       ),
@@ -199,6 +202,7 @@ async function setOrderArchived(id, archived, storeAddress) {
 
     // Завершённый заказ израсходовал материалы, отменённый вернул резерв при отмене.
     if (!["completed", "cancelled"].includes(order.status)) {
+      transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: ${archived ? "в архив" : "из архива"}`;
       const materials = await OrderMaterials.findAll({ where: { parentId: id }, transaction });
       if (archived) {
         await returnMaterialsToWarehouse(materials, transaction);
@@ -212,8 +216,25 @@ async function setOrderArchived(id, archived, storeAddress) {
   });
 }
 
+// Календарь установок: заказы с датой установки за период, без отменённых. Завершённые видны и из архива.
+async function getInstallations({ from, to, storeAddress }) {
+  return Orders.findAll({
+    where: {
+      installDate: { [Op.between]: [from, to] },
+      [Op.and]: [
+        { [Op.or]: [{ status: null }, { status: { [Op.ne]: "cancelled" } }] },
+        { [Op.or]: [{ archivedAt: null }, { status: "completed" }] },
+      ],
+      ...(storeAddress && { storeAddress }),
+    },
+    attributes: ["id", "order_number", "name", "first_name", "second_name", "phone", "address", "storeAddress", "status", "installDate"],
+    order: [["installDate", "ASC"], ["createdAt", "ASC"]],
+  });
+}
+
 module.exports = {
   createOrder,
+  getInstallations,
   getOrders,
   getOrderById,
   getOrdersWithTotal,

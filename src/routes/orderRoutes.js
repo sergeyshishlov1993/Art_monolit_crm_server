@@ -5,6 +5,7 @@ const upload = require("multer")({
 const {
   createOrder,
   getOrders,
+  getInstallations,
   getOrderById,
   setOrderArchived,
   getOrdersWithTotal,
@@ -45,6 +46,12 @@ router.get("/calc-orders", wrap(async (req, res) => {
   res.json(await getOrdersWithTotal({ ...req.query, storeAddress: scoped(req) ?? req.query.storeAddress }));
 }));
 
+router.get("/installations", wrap(async (req, res) => {
+  const { from, to } = req.query;
+  if (![from, to].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)))) return res.status(400).json({ message: "Период: from и to в формате ГГГГ-ММ-ДД" });
+  res.json(await getInstallations({ from, to, storeAddress: scoped(req) }));
+}));
+
 router.get("/:id", wrap(async (req, res) => {
   const order = await getOrderById(req.params.id);
   if (!inStore(req, order)) return notFound(res);
@@ -54,7 +61,7 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create", upload.array("photos"), wrap(async (req, res) => {
   const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos, preOrderId } = req.body;
   // Менеджера ставит сервер: кто создал (из просчёта — автор просчёта, см. createOrder).
-  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, paidAt: null, clientOpenedAt: null, stuckNotifiedAt: null, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const orderData = { ...req.body.orderData, managerId: req.currentUser.id, paidAt: null, clientOpenedAt: null, stuckNotifiedAt: null, readyNotifiedFor: null, installNotifiedFor: null, ...(scoped(req) && { storeAddress: scoped(req) }) };
   if (preOrderId && scoped(req) && !inStore(req, await models.PreOrders.findByPk(preOrderId))) {
     return res.status(404).json({ message: "Просчёт не найден" });
   }
@@ -76,8 +83,7 @@ router.post("/create", upload.array("photos"), wrap(async (req, res) => {
 router.put("/update/:id", upload.array("photos"), wrap(async (req, res) => {
   const before = await findOwnOrder(req, req.params.id);
   if (!before) return notFound(res);
-  const { orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos } = req.body;
-  const orderData = scoped(req) ? { ...req.body.orderData, storeAddress: scoped(req) } : req.body.orderData;
+  const { orderData, orderDeads, orderMaterials, orderWorks, orderServices, rowsPhotos } = req.body;
   const materials = normalizeOrderMaterials(selectedRows(orderMaterials));
   const result = await updateOrder(req.params.id, orderData, orderDeads, materials, selectedRows(orderWorks), selectedRows(orderServices), rowsPhotos);
   if (!result.success) return res.status(result.status || 400).json({ message: result.error });

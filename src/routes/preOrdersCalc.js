@@ -242,9 +242,8 @@ router.post("/create-preorder", wrap(async (req, res) => {
 router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
-  // Менеджер просчёта при правке не меняется.
-  const { managerId, number, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...body } = req.body.preOrderData ?? {};
-  const preOrderData = scoped(req) ? { ...body, storeAddress: scoped(req) } : body;
+  // Менеджер и магазин просчёта при правке не меняются.
+  const { managerId, number, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, storeAddress, ...preOrderData } = req.body.preOrderData ?? {};
 
   const preOrder = await PreOrders.findByPk(id);
   if (!inStore(req, preOrder)) return notFound(res);

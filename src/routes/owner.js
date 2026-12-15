@@ -1,8 +1,10 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
+const { Op } = require("sequelize");
 const { sequelize, models } = require("../models/index");
 const { User, Role, Permission, Stores } = models;
 const { wrap } = require("../middleware/auth");
+const { activeBans, banManually, unban } = require("../middleware/ipBan");
 
 const router = express.Router();
 
@@ -73,6 +75,12 @@ router.delete("/delete-user/:id", wrap(async (req, res) => {
   if (!user) return res.status(404).json({ error: "Role not found" });
   await user.destroy();
   res.status(200).json({ message: "Role deleted successfully" });
+}));
+
+// Завершить все сеансы сотрудника. Свой текущий не трогаем — иначе владелец выкинет сам себя.
+router.delete("/user-sessions/:id", wrap(async (req, res) => {
+  await models.RefreshToken.destroy({ where: { userId: req.params.id, id: { [Op.ne]: req.user.sid } } });
+  res.json({ message: "Сеансы завершены" });
 }));
 
 router.get("/roles", wrap(async (req, res) => {
@@ -161,6 +169,34 @@ router.delete("/delete-store/:id", wrap(async (req, res) => {
 // ponytail: последние 500 без пагинации и без автоочистки; серверная пагинация — когда станет мало.
 router.get("/login-logs", wrap(async (req, res) => {
   res.json(await models.LoginLog.findAll({ order: [["createdAt", "DESC"]], limit: 500 }));
+}));
+
+// Попытки входа по часам за 30 дней — для графика; в дни своего часового пояса их складывает фронт.
+router.get("/login-stats", wrap(async (req, res) => {
+  const [rows] = await sequelize.query(
+    `SELECT DATE_FORMAT(createdAt, '%Y-%m-%dT%H:00:00Z') AS hour, SUM(success) AS ok, SUM(NOT success) AS failed
+     FROM LoginLogs WHERE createdAt > ? GROUP BY 1 ORDER BY 1`,
+    { replacements: [new Date(Date.now() - 30 * 864e5)] },
+  );
+  res.json(rows.map((r) => ({ hour: r.hour, ok: Number(r.ok), failed: Number(r.failed) })));
+}));
+
+router.get("/ip-bans", wrap(async (req, res) => {
+  res.json(await activeBans());
+}));
+
+router.post("/ip-bans", wrap(async (req, res) => {
+  const error = await banManually(req);
+  error ? res.status(400).json({ message: error }) : res.status(201).json({ message: "IP заблокирован" });
+}));
+
+router.delete("/ip-bans/:ip", wrap(async (req, res) => {
+  await unban(req.params.ip);
+  res.json({ message: "IP разблокирован" });
+}));
+
+router.get("/stock-logs", wrap(async (req, res) => {
+  res.json(await models.StockLog.findAll({ order: [["createdAt", "DESC"]], limit: 500 }));
 }));
 
 router.get("/error-logs", wrap(async (req, res) => {

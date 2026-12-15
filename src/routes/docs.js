@@ -45,14 +45,14 @@ const SCHEMA = [
     title: "Вход и запросы",
     text: [
       "POST /auth/login отдаёт accessToken (1 час), refreshToken (7 дней) и ключи прав. Каждый запрос — заголовок Authorization: Bearer <accessToken>.",
-      "401 — токен истёк или пользователь удалён: фронт обновляет токен через /auth/refresh или разлогинивает. 403 — не хватает прав.",
+      "401 — токен истёк, сеанс завершён или пользователь удалён: фронт обновляет токен через /auth/refresh или разлогинивает. 403 — не хватает прав.",
       "Ошибки приходят как { message } или { error }. Неверные данные модели — 400 с текстом, всё непредвиденное — 500 «Ошибка сервера» (детали только в логе pm2).",
       "Деньги — DECIMAL(12,2). Orders.prepayment — сумма оплат, pay — остаток. Даты в фильтрах — дни по Киеву (ГГГГ-ММ-ДД).",
     ],
   },
 ];
 
-const ORDER_BODY = "orderData — поля заказа (first_name, second_name, phone, name, address, comment, totalPrice, sale, source, storeAddress, siteUrl); orderDeads — усопшие (deadName, deadSecondName, deadSurName, deadDateDeath); orderMaterials — камень (warehouseId, name, размеры, price, quantity); orderWorks, orderServices — работы и услуги; rowsPhotos — { carvings, artistic, mockups } с fileKey/url загруженных фото.";
+const ORDER_BODY = "orderData — поля заказа (first_name, second_name, phone, name, address, comment, totalPrice, sale, source, storeAddress, siteUrl, readyDate, installDate — ГГГГ-ММ-ДД или пусто); orderDeads — усопшие (deadName, deadSecondName, deadSurName, deadDateDeath); orderMaterials — камень (warehouseId, name, размеры, price, quantity); orderWorks, orderServices — работы и услуги; rowsPhotos — { carvings, artistic, mockups, installed (фото с установки) } с fileKey/url загруженных фото.";
 const ORDERS_READ = ["orders", "can_write_orders"];
 const ORDERS_WRITE = ["can_write_orders"];
 const CALC_READ = ["calculation", "can_write_orders"];
@@ -66,22 +66,23 @@ const ENDPOINTS = [
   { group: "Сервис", method: "GET", path: "/health", access: "public", about: "Проверка после выкладки.", returns: "{ status: \"ok\" }" },
 
   // Вход
-  { group: "Вход", method: "POST", path: "/auth/login", access: "public", body: "{ name, password }", about: "Вход. 10 неудачных попыток — блок на 15 минут (429).", returns: "{ accessToken, refreshToken, permissions: ключи прав, user }" },
-  { group: "Вход", method: "POST", path: "/auth/logout", access: "public", body: "{ refreshToken }", about: "Выход: удаляет refresh-токен.", returns: "{ message }" },
+  { group: "Вход", method: "POST", path: "/auth/login", access: "public", body: "{ name, password }", about: "Вход. 10 неудачных попыток — блок на 15 минут (429). Вход сотрудника завершает его сеансы на других устройствах; у владельца их может быть несколько.", returns: "{ accessToken, refreshToken, permissions: ключи прав, user }" },
+  { group: "Вход", method: "POST", path: "/auth/logout", access: "public", body: "{ refreshToken }", about: "Выход: удаляет refresh-токен, accessToken этого сеанса сразу перестаёт работать.", returns: "{ message }" },
   { group: "Вход", method: "POST", path: "/auth/refresh", access: "public", body: "{ refreshToken }", about: "Новый accessToken по refresh-токену; просрочен — 401.", returns: "{ accessToken }" },
   { group: "Вход", method: "GET", path: "/auth/me", access: "auth", about: "Текущий пользователь (без пароля).", returns: "Пользователь" },
 
   // Клиент и колокольчик
-  { group: "Страница клиента", method: "GET", path: "/public/orders/:token", access: "public", params: "token — из ссылки для клиента", about: "Данные страницы статуса заказа. Отмечает, что клиент открыл ссылку (уведомление менеджеру).", returns: "{ orderNumber, name, createdAt, status, statusLabel, stages, mockups, storeAddress, productUrl, phone, site, telegramBot }" },
+  { group: "Страница клиента", method: "GET", path: "/public/orders/:token", access: "public", params: "token — из ссылки для клиента", about: "Данные страницы статуса заказа. Отмечает, что клиент открыл ссылку (уведомление менеджеру).", returns: "{ orderNumber, name, createdAt, status, statusLabel, stages, mockups, installed, storeAddress, productUrl, phone, site, telegramBot }" },
   { group: "Колокольчик", method: "GET", path: "/notifications", access: "auth", about: "Последние 30 уведомлений текущего пользователя.", returns: "{ items, unread }" },
   { group: "Колокольчик", method: "PUT", path: "/notifications/read", access: "auth", body: "{ ids? } — без ids прочитать все", about: "Отметить прочитанными.", returns: "{ message }" },
 
   // Заказы
   { group: "Заказы", method: "GET", path: "/orders", access: ORDERS_READ, query: "page, per_page, status, source, search (номер, телефон, имя), startDate + endDate, storeAddress, archived=true", about: "Список заказов с позициями и фото. Сотрудник с магазином видит только свой.", returns: "{ orders, totalOrders, currentPage, perPage, totalPages }" },
   { group: "Заказы", method: "GET", path: "/orders/calc-orders", access: ORDERS_READ, query: "те же фильтры, что у списка", about: "Итоги по фильтру.", returns: "{ totalOrders, totalSum }" },
+  { group: "Заказы", method: "GET", path: "/orders/installations", access: ORDERS_READ, query: "from, to — ГГГГ-ММ-ДД", about: "Календарь установок: заказы с датой установки за период, без отменённых. Сотрудник с магазином видит только свой.", returns: "[{ id, order_number, name, first_name, second_name, phone, address, storeAddress, status, installDate }]" },
   { group: "Заказы", method: "GET", path: "/orders/:id", access: ORDERS_READ, params: "id заказа", about: "Заказ целиком.", returns: "{ order }" },
-  { group: "Заказы", method: "POST", path: "/orders/create", access: ORDERS_WRITE, body: `${ORDER_BODY} preOrderId — перевод просчёта в заказ (повтор вернёт тот же заказ).`, about: "Создать заказ. Менеджер — автор, магазин — магазин сотрудника. Списывает камень со склада, недостачу пишет в «Расходники». Уведомляет магазин о новом заказе.", returns: "{ order }" },
-  { group: "Заказы", method: "PUT", path: "/orders/update/:id", access: ORDERS_WRITE, params: "id заказа", body: ORDER_BODY, about: "Сохранить заказ: пересчитывает склад по разнице материалов, пишет изменения в историю.", returns: "{ order }" },
+  { group: "Заказы", method: "POST", path: "/orders/create", access: ORDERS_WRITE, body: `${ORDER_BODY} preOrderId — перевод просчёта в заказ (повтор вернёт тот же заказ).`, about: "Создать заказ. Менеджер — автор, магазин — магазин сотрудника; из просчёта — менеджер и магазин просчёта. Списывает камень со склада, недостачу пишет в «Расходники». Уведомляет магазин о новом заказе.", returns: "{ order }" },
+  { group: "Заказы", method: "PUT", path: "/orders/update/:id", access: ORDERS_WRITE, params: "id заказа", body: ORDER_BODY, about: "Сохранить заказ: пересчитывает склад по разнице материалов, пишет изменения в историю. Магазин заказа не меняется.", returns: "{ order }" },
   { group: "Заказы", method: "PUT", path: "/orders/change-status-order", access: ORDERS_WRITE, body: "{ orderId, statuses: массив ключей статусов, name }", about: "Сменить статус; главный — последний в массиве. «cancelled» требует can_delete_orders и возвращает камень на склад. Архивный и отменённый менять нельзя (409).", returns: "{ newStatus }" },
   { group: "Заказы", method: "POST", path: "/orders/:id/payments", access: ORDERS_WRITE, params: "id заказа", body: "{ amount, method?: cash | card | invoice, paidAt? }", about: "Добавить оплату. Больше остатка или отменённый заказ — 409.", returns: "{ prepayment, pay, paidAt, OrderPayments }" },
   { group: "Заказы", method: "DELETE", path: "/orders/:id/payments/:paymentId", access: ORDERS_WRITE, params: "id заказа, paymentId", about: "Удалить оплату.", returns: "{ prepayment, pay, paidAt, OrderPayments }" },
@@ -104,7 +105,7 @@ const ENDPOINTS = [
   { group: "Просчёты", method: "GET", path: "/pre-orders/site-lead/:id", access: ["calculation"], params: "id — UUID заявки сайта", about: "Загрузить заявку сайта для импорта; если она уже привязана в доступном магазине, вернуть id просчёта. Чужая привязка скрыта как 404.", returns: "{ preOrderId, lead: { firstName, lastName, phone, comment, productTitle, productUrl, city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } | null }" },
   { group: "Просчёты", method: "GET", path: "/pre-orders/:id", access: CALC_READ, params: "id просчёта", about: "Просчёт с позициями.", returns: "{ order }" },
   { group: "Просчёты", method: "POST", path: "/pre-orders/create-preorder", access: ["calculation"], body: "preOrderData — поля просчёта (first_name, second_name, phone, name, address, comment, storeAddress, totalPrice, source, isDraft, siteLeadId?); preOrderMaterials, preOrderServices, preOrderWorks", about: "Создать просчёт. siteLeadId — UUID заявки сайта, проверяется сервером и привязывается один раз; повторный импорт возвращает тот же просчёт. Атрибуция сохраняется из ответа сайта.", returns: "{ preOrder }" },
-  { group: "Просчёты", method: "PUT", path: "/pre-orders/update-preorder/:id", access: ["calculation"], params: "id просчёта", body: "как при создании", about: "Сохранить просчёт; позиции заменяются целиком.", returns: "{ preOrder }" },
+  { group: "Просчёты", method: "PUT", path: "/pre-orders/update-preorder/:id", access: ["calculation"], params: "id просчёта", body: "как при создании", about: "Сохранить просчёт; позиции заменяются целиком. Магазин просчёта не меняется.", returns: "{ preOrder }" },
   { group: "Просчёты", method: "PUT", path: "/pre-orders/reject/:id", access: ["calculation"], params: "id просчёта", body: "{ reason, comment? } — пустая причина снимает отказ", about: "Отказ клиента. Уже ставший заказом — 409.", returns: "{ rejectedAt, rejectReason, rejectComment }" },
   { group: "Просчёты", method: "PUT", path: "/pre-orders/callback/:id", access: ["calculation"], params: "id просчёта", body: "{ at: дата-время | null }", about: "«Перезвонить»: в это время уведомление получит тот, кто поставил. null — снять.", returns: "{ callbackAt }" },
   { group: "Просчёты", method: "DELETE", path: "/pre-orders/remove-order/:orderId", access: ["calculation"], params: "orderId — id просчёта", about: "Удалить просчёт с позициями.", returns: "{ message }" },
@@ -147,11 +148,17 @@ const ENDPOINTS = [
 
   // Владелец
   { group: "Владелец", method: "GET", path: "/owner/login-logs", access: "owner", about: "Журнал входов за 30 дней: кто, когда, IP, гео. Последние 500.", returns: "[{ id, userId, name, success, ip, geo, userAgent, createdAt }]" },
+  { group: "Владелец", method: "GET", path: "/owner/login-stats", access: "owner", about: "Попытки входа по часам (UTC) за 30 дней: успешные и неудачные. Часы без попыток не приходят.", returns: "[{ hour, ok, failed }]" },
+  { group: "Владелец", method: "GET", path: "/owner/ip-bans", access: "owner", about: "Заблокированные сейчас IP. kind: login — перебор паролей, notFound — сканирование адресов, manual — вручную. bannedUntil 9999 года — навсегда.", returns: "[{ ip, kind, geo, bannedUntil, createdAt }]" },
+  { group: "Владелец", method: "POST", path: "/owner/ip-bans", access: "owner", body: "{ ip, hours: 1 | 24 | 720 | null } — null навсегда", about: "Заблокировать IP вручную. Свой и локальный IP нельзя.", returns: "{ message }" },
+  { group: "Владелец", method: "DELETE", path: "/owner/ip-bans/:ip", access: "owner", params: "ip", about: "Снять бан с IP.", returns: "{ message }" },
+  { group: "Владелец", method: "GET", path: "/owner/stock-logs", access: "owner", about: "Журнал склада: кто, когда и почему изменил остаток. Последние 500, хранится без срока.", returns: "[{ id, warehouseId, userId, item, before, after, reason, createdAt }]" },
   { group: "Владелец", method: "GET", path: "/owner/error-logs", access: "owner", about: "Журнал ошибок сервера за 30 дней. Последние 500.", returns: "[{ id, userId, method, path, message, stack, createdAt }]" },
   { group: "Владелец", method: "GET", path: "/owner/users", access: "owner", about: "Сотрудники с ролями и правами.", returns: "[{ id, name, address, createdAt, roles }]" },
   { group: "Владелец", method: "POST", path: "/owner/create-user", access: "owner", body: "{ name, password, roleId?, address? }", about: "Добавить сотрудника.", returns: "{ user }" },
   { group: "Владелец", method: "PUT", path: "/owner/update-user/:id", access: "owner", params: "id", body: "{ name?, password?, roleId?, address? }", about: "Изменить сотрудника.", returns: "{ user }" },
   { group: "Владелец", method: "DELETE", path: "/owner/delete-user/:id", access: "owner", params: "id", about: "Удалить сотрудника.", returns: "{ message }" },
+  { group: "Владелец", method: "DELETE", path: "/owner/user-sessions/:id", access: "owner", params: "id — сотрудник", about: "Разлогинить сотрудника на всех устройствах. Свой текущий сеанс остаётся.", returns: "{ message }" },
   { group: "Владелец", method: "GET", path: "/owner/roles", access: "owner", about: "Роли с правами.", returns: "[{ id, name, createdAt, permissions }]" },
   { group: "Владелец", method: "POST", path: "/owner/create-role-with-permissions", access: "owner", body: "{ name, permissionIds: ключи прав }", about: "Создать роль.", returns: "{ role }" },
   { group: "Владелец", method: "PUT", path: "/owner/update-role-permissions", access: "owner", body: "{ roleId, permissionIds: ключи прав }", about: "Заменить права роли целиком.", returns: "{ role }" },

@@ -2,7 +2,7 @@ const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { startServer } = require("./helpers");
 const { models } = require("../src/models");
-const { notifyStuck, remindCallbacks } = require("../src/services/stuckOrders");
+const { notifyStuck, remindCallbacks, remindDates } = require("../src/services/stuckOrders");
 
 let api, owner, manager, seller;
 const items = { orderMaterials: [], orderDeads: [], orderWorks: [], orderServices: [] };
@@ -113,6 +113,50 @@ test("перезвонить: дата в просчёте, напоминани
   await api.request("PUT", `/pre-orders/callback/${old.id}`, { token: owner, body: { at: new Date(Date.now() - 1000).toISOString() } });
   assert.equal(await remindCallbacks(), 1);
   assert.equal((await bell(owner)).items[0].title, "Перезвонить: клиент — Старый");
+});
+
+test("сроки: завтра установка и просроченная готовность — менеджеру один раз, после переноса снова", async () => {
+  const now = new Date("2026-12-14T22:30:00Z"); // в Киеве уже 15 декабря
+  const orderData = { name: "Памятник", first_name: "Иван", address: "Запорожье" };
+  const make = async (dates) => (await api.request("POST", "/orders/create", { token: manager, body: { ...items, orderData: { ...orderData, ...dates } } })).body.order;
+  const save = (id, dates) => api.request("PUT", `/orders/update/${id}`, { token: manager, body: { ...items, orderData: { ...orderData, ...dates } } });
+
+  await make({}); // без дат
+  await make({ readyDate: "2026-12-15", installDate: "2026-12-17" }); // ещё не срок
+  const order = await make({ readyDate: "2026-12-14", installDate: "2026-12-16" });
+  const no = order.order_number.toUpperCase();
+  assert.equal(await remindDates(now), 2);
+  assert.equal(await remindDates(now), 0);
+  assert.deepEqual((await bell(manager)).items.map((n) => `${n.type} ${n.title}`).sort(), [
+    `install Завтра установка: заказ №${no} — Иван, Запорожье`,
+    `overdue Готовность просрочена (14.12.2026): заказ №${no} — Иван`,
+  ]);
+
+  await save(order.id, { readyDate: "2026-12-14", installDate: "2026-12-16" }); // сохранили без переноса
+  assert.equal(await remindDates(now), 0);
+  await save(order.id, { readyDate: "2026-12-10", installDate: "2026-12-16" }); // перенесли готовность
+  assert.equal(await remindDates(now), 1);
+
+  // На «Установке» готовность не просрочена, у завершённого и архивного напоминаний нет.
+  for (const closed of [{ status: "completed" }, { archivedAt: new Date() }]) {
+    const o = await make({ readyDate: "2026-12-01", installDate: "2026-12-16" });
+    await models.Orders.update(closed, { where: { id: o.id } });
+  }
+  const installing = await make({ readyDate: "2026-12-01" });
+  await models.Orders.update({ status: "installation" }, { where: { id: installing.id } });
+  assert.equal(await remindDates(now), 0);
+});
+
+test("фото с установки: необязательны, сохраняются и видны клиенту отдельно от макета", async () => {
+  const photo = (type) => ({ url: `https://s3.test/${type}.jpg`, key: `uploads/${type}.jpg`, type });
+  const order = (await api.request("POST", "/orders/create", { token: manager, body: { ...items, orderData: { name: "Памятник" }, rowsPhotos: { mockups: [photo("mockups")] } } })).body.order;
+  const { token } = (await api.request("POST", `/orders/${order.id}/public-link`, { token: manager })).body;
+  const page = async () => { const { mockups, installed } = (await api.request("GET", `/public/orders/${token}`)).body; return [mockups, installed]; };
+  assert.deepEqual(await page(), [["https://s3.test/mockups.jpg"], []]);
+
+  const res = await api.request("PUT", `/orders/update/${order.id}`, { token: manager, body: { ...items, orderData: { name: "Памятник" }, rowsPhotos: { mockups: [photo("mockups")], installed: [photo("installed")] } } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await page(), [["https://s3.test/mockups.jpg"], ["https://s3.test/installed.jpg"]]);
 });
 
 test("выгрузка CSV: заказы и оплаты за период, только владелец", async () => {

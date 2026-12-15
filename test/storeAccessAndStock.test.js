@@ -50,6 +50,16 @@ test("чужой магазин: заказа нет в списке и итог
   assert.equal((await models.Orders.findByPk(order.id)).name, "Заказ");
 });
 
+test("правка владельцем или цехом не меняет магазин заказа", async () => {
+  const order = (await create(shopA, { name: "Заказ" })).body.order;
+  for (const token of [owner, workshop, shopA]) {
+    const res = await api.request("PUT", `/orders/update/${order.id}`, { token, body: body({ name: "Правка", storeAddress: "Все магазины" }) });
+    assert.equal(res.status, 200);
+    assert.equal((await models.Orders.findByPk(order.id)).storeAddress, "Магазин А");
+  }
+  assert.equal((await api.request("GET", `/orders/${order.id}`, { token: shopA })).status, 200);
+});
+
 test("свой магазин, цех без магазина и владелец видят заказ", async () => {
   const order = (await create(shopA, { name: "Заказ" })).body.order;
   for (const token of [shopA, workshop, owner]) {
@@ -71,6 +81,16 @@ test("просчёты: чужой магазин не видит, не откр
   assert.equal((await api.request("DELETE", `/pre-orders/remove-order/${preOrder.id}`, { token: shopB })).status, 404);
   assert.equal((await create(shopB, { name: "Заказ" }, { preOrderId: preOrder.id })).status, 404);
   assert.equal((await api.request("GET", `/pre-orders/${preOrder.id}`, { token: shopA })).status, 200);
+});
+
+test("правка владельцем или цехом не меняет магазин просчёта", async () => {
+  const { preOrder } = (await api.request("POST", "/pre-orders/create-preorder", { token: shopA, body: { preOrderData: { name: "Просчёт", isDraft: true } } })).body;
+  for (const token of [owner, workshop, shopA]) {
+    const res = await api.request("PUT", `/pre-orders/update-preorder/${preOrder.id}`, { token, body: { preOrderData: { name: "Правка", storeAddress: "Все магазины" } } });
+    assert.equal(res.status, 200);
+    const saved = await models.PreOrders.findByPk(preOrder.id);
+    assert.deepEqual([saved.name, saved.storeAddress], ["Правка", "Магазин А"]);
+  }
 });
 
 // --- Право удаления и отмены ---
@@ -223,9 +243,17 @@ test("правка не может перенести к себе фото чу�
   assert.equal((await models.OrderPhotoLinks.findByPk(foreignPhoto.id)).parentId, foreign.id);
 });
 
+test("заказ из просчёта получает магазин просчёта, кто бы ни переводил", async () => {
+  const preOrder = await models.PreOrders.create({ name: "Просчёт", storeAddress: "Магазин А", isDraft: true, isPublic: false });
+  const order = (await create(owner, { name: "Заказ", storeAddress: "Все магазины" }, { preOrderId: preOrder.id })).body.order;
+  assert.equal(order.storeAddress, "Магазин А");
+  assert.match(order.order_number, /^ма-/);
+  assert.equal((await api.request("GET", `/orders/${order.id}`, { token: shopA })).status, 200);
+});
+
 test("повтор перевода не отдаёт заказ чужого магазина", async () => {
   const preOrder = await models.PreOrders.create({ name: "Просчёт", storeAddress: "Магазин А", isDraft: true, isPublic: false });
-  const order = (await create(owner, { name: "Заказ", storeAddress: "Магазин Б" }, { preOrderId: preOrder.id })).body.order;
-  assert.equal(order.storeAddress, "Магазин Б");
+  const order = (await create(owner, { name: "Заказ" }, { preOrderId: preOrder.id })).body.order;
+  await models.Orders.update({ storeAddress: "Магазин Б" }, { where: { id: order.id } });
   assert.equal((await create(shopA, { name: "Заказ" }, { preOrderId: preOrder.id })).status, 404);
 });

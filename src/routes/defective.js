@@ -21,7 +21,10 @@ router.put("/update-quantity/:id", wrap(async (req, res) => {
   const warehouseItem = await Warehouse.findByPk(defectiveItem.warehouseId);
   if (!warehouseItem) return res.status(404).json({ message: "Склад не найден" });
 
-  await sequelize.transaction((transaction) => setDefective(warehouseItem, Number(req.body.quantity) || 0, transaction));
+  await sequelize.transaction((transaction) => {
+    transaction.stockReason = "Брак";
+    return setDefective(warehouseItem, Number(req.body.quantity) || 0, transaction);
+  });
   res.status(200).json({ message: "Количество успешно обновлено", warehouseItem });
 }));
 

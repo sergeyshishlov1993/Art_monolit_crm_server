@@ -14,7 +14,7 @@ const {
 
 // Фото пишутся в транзакции заказа. Возвращает убранные фото — их файлы удаляются из S3 после коммита.
 async function savePhotos(id, rowsPhotos, transaction) {
-  const newPhotos = [...(rowsPhotos.carvings || []), ...(rowsPhotos.artistic || []), ...(rowsPhotos.mockups || [])];
+  const newPhotos = [...(rowsPhotos.carvings || []), ...(rowsPhotos.artistic || []), ...(rowsPhotos.mockups || []), ...(rowsPhotos.installed || [])];
   const existing = await OrderPhotoLinks.findAll({ where: { parentId: id }, transaction });
   // Принимаем id только фото этого заказа: чужой id иначе перенёс бы фото другого заказа сюда.
   const ownIds = new Set(existing.map((p) => p.id));
@@ -70,10 +70,11 @@ async function updateOrder(
       return { success: false, status: 409, error: order.archivedAt ? "Восстановите заказ из архива, чтобы изменить его" : "Отменённый заказ не меняется" };
     }
 
-    // Статус меняется только через change-status-order; номер и связь с просчётом не правятся.
+    // Статус меняется только через change-status-order; номер, магазин и связь с просчётом не правятся.
     // Оплаченное меняют только оплаты (services/payments): prepayment из формы не берём.
-    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, clientOpenedAt, stuckNotifiedAt, ...fields } = orderData;
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, clientOpenedAt, stuckNotifiedAt, readyNotifiedFor, installNotifiedFor, storeAddress, ...fields } = orderData;
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
+    transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: правка`;
     await syncPaid(order, transaction);
     await deleteRelatedData(id, transaction);
 

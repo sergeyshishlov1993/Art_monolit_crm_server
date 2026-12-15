@@ -1,5 +1,6 @@
 const { Sequelize } = require("sequelize");
 const money = require("./money");
+const { trackStock } = require("../services/stockLog");
 
 module.exports = (sequelize) => {
   const Warehouse = sequelize.define("Warehouse", {
@@ -36,6 +37,8 @@ module.exports = (sequelize) => {
       allowNull: false,
     },
   });
+
+  trackStock(Warehouse);
 
   return Warehouse;
 };

@@ -82,7 +82,8 @@ test("правка пользователя без пароля не меняе�
   const users = await api.request("GET", "/owner/users", { token: owner });
   const id = users.body.find((u) => u.name === "clerk").id;
   await api.request("PUT", `/owner/update-user/${id}`, { token: owner, body: { address: "Магазин 1" } });
-  assert.ok(await api.login("clerk", "clerk-pass"));
+  clerk = await api.login("clerk", "clerk-pass"); // новый вход завершил прежний сеанс
+  assert.ok(clerk);
 });
 
 test("presigned URL только с авторизацией и правом записи", async () => {
@@ -103,4 +104,30 @@ test("удалённый пользователь с живым токеном �
   await api.request("DELETE", `/owner/delete-user/${id}`, { token: owner });
   assert.ok(users.status === 200);
   assert.equal((await api.request("GET", "/orders", { token: temp })).status, 401);
+});
+
+test("сотрудник: вход со второго устройства сразу разлогинивает первое", async () => {
+  const signIn = async () => (await api.request("POST", "/auth/login", { body: { name: "clerk", password: "clerk-pass" } })).body;
+  const [first, second] = [await signIn(), await signIn()];
+  assert.equal((await api.request("GET", "/orders", { token: first.accessToken })).status, 401);
+  assert.equal((await api.request("POST", "/auth/refresh", { body: { refreshToken: first.refreshToken } })).status, 401);
+  assert.equal((await api.request("GET", "/orders", { token: second.accessToken })).status, 200);
+});
+
+test("владелец может работать с двух устройств", async () => {
+  const second = await api.login();
+  for (const token of [owner, second]) assert.equal((await api.request("GET", "/owner/users", { token })).status, 200);
+});
+
+test("«Завершить сеансы»: сотрудник выкинут сразу, у владельца остаётся только текущий", async () => {
+  const token = await api.login("clerk", "clerk-pass");
+  const phone = await api.login();
+  const users = (await api.request("GET", "/owner/users", { token: owner })).body;
+  const end = (name) => api.request("DELETE", `/owner/user-sessions/${users.find((u) => u.name === name).id}`, { token: owner });
+
+  assert.equal((await end("clerk")).status, 200);
+  assert.equal((await api.request("GET", "/orders", { token })).status, 401);
+  await end("Владелец");
+  assert.equal((await api.request("GET", "/owner/users", { token: phone })).status, 401);
+  assert.equal((await api.request("GET", "/owner/users", { token: owner })).status, 200);
 });

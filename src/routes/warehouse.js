@@ -31,7 +31,10 @@ router.get("/", wrap(async (req, res) => {
 }));
 
 router.post("/create", wrap(async (req, res) => {
-  const item = await Warehouse.create(req.body.item);
+  const item = await sequelize.transaction((transaction) => {
+    transaction.stockReason = "Добавлено на складе";
+    return Warehouse.create(req.body.item, { transaction });
+  });
   res.status(201).json({ message: "Товар успешно создан!", item });
 }));
 
@@ -41,6 +44,8 @@ router.put("/update/:id", wrap(async (req, res) => {
 
   const { defective, ...fields } = req.body.item;
   await sequelize.transaction(async (transaction) => {
+    const isDefect = defective !== undefined && (Number(defective) || 0) !== (item.defective ?? 0);
+    transaction.stockReason = isDefect ? "Правка на складе: брак" : "Правка на складе";
     await item.update(fields, { transaction });
     if (defective !== undefined) await setDefective(item, Number(defective) || 0, transaction);
   });
@@ -51,7 +56,10 @@ router.put("/update/:id", wrap(async (req, res) => {
 router.delete("/delete/:id", wrap(async (req, res) => {
   const item = await Warehouse.findByPk(req.params.id);
   if (!item) return res.status(404).json({ message: "Товар не найден" });
-  await item.destroy();
+  await sequelize.transaction((transaction) => {
+    transaction.stockReason = "Удалено со склада";
+    return item.destroy({ transaction });
+  });
   res.status(200).json({ message: "Товар успешно удалён!" });
 }));
 

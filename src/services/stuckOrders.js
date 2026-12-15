@@ -1,4 +1,4 @@
-const { Op } = require("sequelize");
+const { Op, col } = require("sequelize");
 const { models } = require("../models");
 const { getSetting, setSetting } = require("./settings");
 const { selectStatus } = require("./statusService");
@@ -55,6 +55,32 @@ async function remindCallbacks(now = new Date()) {
   return due.length;
 }
 
+// Сроки: «завтра установка» и «готовность просрочена» — колокольчик менеджеру, один раз на каждую дату.
+async function remindDates(now = new Date()) {
+  const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Kyiv" });
+  const tomorrow = new Date(Date.parse(today) + DAY).toISOString().slice(0, 10);
+  const pending = (field, notified, date, closed) => models.Orders.findAll({
+    where: {
+      archivedAt: null,
+      status: { [Op.notIn]: closed },
+      [field]: date,
+      [notified]: { [Op.or]: [null, { [Op.ne]: col(field) }] },
+    },
+  });
+  const remind = async (o, field, notified, type, text) => {
+    const who = [o.first_name, o.second_name].filter(Boolean).join(" ");
+    await notify(o.managerId, { type, title: `${text}: заказ №${o.order_number.toUpperCase()}${who && ` — ${who}`}${type === "install" && o.address ? `, ${o.address}` : ""}`, link: `/read-order?id=${o.id}` });
+    await o.update({ [notified]: o[field] });
+  };
+
+  const installs = await pending("installDate", "installNotifiedFor", tomorrow, ["completed", "cancelled"]);
+  for (const o of installs) await remind(o, "installDate", "installNotifiedFor", "install", "Завтра установка");
+  // На «Установке» памятник уже готов.
+  const overdue = await pending("readyDate", "readyNotifiedFor", { [Op.lt]: today }, ["installation", "completed", "cancelled"]);
+  for (const o of overdue) await remind(o, "readyDate", "readyNotifiedFor", "overdue", `Готовность просрочена (${o.readyDate.split("-").reverse().join(".")})`);
+  return installs.length + overdue.length;
+}
+
 // Сводка в бот «Статусы заказов» раз в день после 9:00 по Киеву. День отправки хранится в Settings — рестарт не дублирует.
 async function sendStuckDigest(now = new Date()) {
   const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Kyiv" });
@@ -69,12 +95,13 @@ async function sendStuckDigest(now = new Date()) {
   return true;
 }
 
-// «Перезвонить» — каждую минуту (звонок ко времени); застрявшие (колокольчик) и утренняя сводка в бот — раз в 5 минут.
+// «Перезвонить» — каждую минуту (звонок ко времени); застрявшие и сроки (колокольчик) и утренняя сводка в бот — раз в 5 минут.
 function startStuckDigest() {
   const run = (name, job) => job().catch((error) => console.error(`${name}:`, error.message));
   const callbacks = () => run("Перезвонить", remindCallbacks);
   const stuck = () => {
     run("Застрявшие", notifyStuck);
+    run("Сроки заказов", remindDates);
     run("Сводка застрявших заказов", sendStuckDigest);
   };
   callbacks();
@@ -83,4 +110,4 @@ function startStuckDigest() {
   setInterval(stuck, 5 * 60 * 1000).unref();
 }
 
-module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks };
+module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks, remindDates };

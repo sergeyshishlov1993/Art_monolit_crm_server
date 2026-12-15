@@ -29,6 +29,7 @@ router.get("/:token", wrap(async (req, res) => {
   }
 
   const done = order.OrderStatuses?.[0] ?? {};
+  const images = (type) => order.OrderPhotoLinks.filter((p) => p.type === type && IMAGE.test(p.url ?? "")).map((p) => p.url);
   res.json({
     orderNumber: order.order_number,
     name: order.name,
@@ -38,7 +39,8 @@ router.get("/:token", wrap(async (req, res) => {
     stages: Object.entries(statusOptions)
       .filter(([key]) => key !== "cancelled")
       .map(([key, label]) => ({ key, label, done: Boolean(done[key]) || key === order.status })),
-    mockups: order.OrderPhotoLinks.filter((p) => p.type === "mockups" && IMAGE.test(p.url ?? "")).map((p) => p.url),
+    mockups: images("mockups"),
+    installed: images("installed"),
     storeAddress: order.storeAddress && order.storeAddress !== "Все магазины" ? order.storeAddress : null,
     productUrl: order.siteUrl,
     // Телефон магазина заказа, иначе общий из «Настроек».

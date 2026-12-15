@@ -1,6 +1,13 @@
-const { test } = require("node:test");
+const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { strike, blockBanned, LIMITS } = require("../src/middleware/ipBan");
+const { sequelize } = require("../src/models");
+
+// баны пишутся в базу в фоне — дать дописать и закрыть соединение
+after(async () => {
+  await new Promise((r) => setTimeout(r, 200));
+  await sequelize.close();
+});
 
 // Бан IP: после порога запросы с этого IP получают 403, остальные и локальные — проходят.
 const pass = (ip) => {

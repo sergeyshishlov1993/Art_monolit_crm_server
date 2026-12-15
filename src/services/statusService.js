@@ -39,6 +39,7 @@ async function updateOrderStatus(orderId, statuses, name) {
     const order = await Orders.findByPk(orderId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!order || order.archivedAt || order.status === "cancelled") return false;
     if (cancel && order.status !== "completed") {
+      transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: отменён`;
       const materials = await OrderMaterials.findAll({ where: { parentId: orderId }, transaction });
       await returnMaterialsToWarehouse(materials, transaction);
       await reverseMaterialDeficit(materials, transaction);

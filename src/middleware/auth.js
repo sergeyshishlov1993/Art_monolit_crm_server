@@ -1,12 +1,20 @@
 const jwt = require("jsonwebtoken");
 const { models } = require("../models");
+const { requestUser } = require("../services/stockLog");
 
-const authenticate = (req, res, next) => {
+// sid — сеанс (строка RefreshTokens): сеанс завершили → токен сразу перестаёт работать.
+const authenticate = async (req, res, next) => {
   try {
     req.user = jwt.verify(req.headers.authorization?.split(" ")[1], process.env.SECRET_KEY);
-    next();
   } catch {
-    res.status(401).json({ error: "Unauthorized" });
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    const { id, sid } = req.user;
+    const active = sid && (await models.RefreshToken.count({ where: { id: sid, userId: id } }));
+    active ? requestUser.run({ userId: id }, next) : res.status(401).json({ error: "Unauthorized" });
+  } catch (error) {
+    next(error);
   }
 };
 

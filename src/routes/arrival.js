@@ -52,6 +52,7 @@ router.post("/transfer-to-warehouse", wrap(async (req, res) => {
   const moved = await sequelize.transaction(async (transaction) => {
     const arrivals = await Arrival.findAll({ transaction, lock: transaction.LOCK.UPDATE });
     if (!arrivals.length) return false;
+    transaction.stockReason = "Приход";
 
     for (const arrival of arrivals) {
       const { name, length, width, thickness, weight, priceM2, price } = arrival;

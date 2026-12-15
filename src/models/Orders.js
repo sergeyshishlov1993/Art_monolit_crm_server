@@ -1,6 +1,19 @@
 const { Sequelize } = require("sequelize");
 const money = require("./money");
 
+// Дата без времени (ГГГГ-ММ-ДД), необязательная: пустая строка из формы → NULL.
+const day = (field, label) => ({
+  type: Sequelize.DATEONLY,
+  set(value) { this.setDataValue(field, value || null); },
+  validate: {
+    // 2026-02-31 по формату подходит, но такого дня нет
+    isDay(value) {
+      const date = new Date(`${value}T00:00:00Z`);
+      if (isNaN(date) || date.toISOString().slice(0, 10) !== value) throw new Error(`${label}: неверная дата`);
+    },
+  },
+});
+
 module.exports = (sequelize) => {
   const Orders = sequelize.define("Orders", {
     id: {
@@ -25,6 +38,10 @@ module.exports = (sequelize) => {
     preOrderId: Sequelize.CHAR(36),
     managerId: Sequelize.CHAR(36), // кому засчитана продажа: автор просчёта или кто создал заказ
     archivedAt: Sequelize.DATE,
+    readyDate: day("readyDate", "Готовность"), // обещанная готовность
+    installDate: day("installDate", "Установка"), // день установки
+    readyNotifiedFor: Sequelize.DATEONLY, // о каком сроке менеджеру уже напомнили (перенесли — напомним снова)
+    installNotifiedFor: Sequelize.DATEONLY,
     paidAt: Sequelize.DATE, // «Оплачен полностью»: ставится сам, когда оплаты покрыли сумму заказа (services/payments)
     statusChangedAt: Sequelize.DATE, // для «застрявших» заказов
     publicToken: Sequelize.STRING(40), // ссылка для клиента /status/<token>

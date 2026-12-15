@@ -1,12 +1,12 @@
 const express = require("express");
 const jwt = require("jsonwebtoken");
+const { randomUUID } = require("crypto");
 const bcrypt = require("bcrypt");
-const geoip = require("geoip-lite");
 const { Op } = require("sequelize");
 const { models } = require("../models/index");
 const { authenticate, wrap } = require("../middleware/auth");
 const { User, RefreshToken, Role, Permission, LoginLog } = models;
-const { strike } = require("../middleware/ipBan");
+const { strike, geoOf } = require("../middleware/ipBan");
 
 const router = express.Router();
 const SECRET_KEY = process.env.SECRET_KEY;
@@ -17,14 +17,14 @@ const MAX_ATTEMPTS = 10;
 const WINDOW_MS = 15 * 60 * 1000;
 const failedLogins = new Map();
 
-const signAccess = (id) => jwt.sign({ id }, SECRET_KEY, { expiresIn: "1h" });
+// sid — id сеанса (строки RefreshTokens), по нему authenticate проверяет, что сеанс не завершён.
+const signAccess = (id, sid) => jwt.sign({ id, sid }, SECRET_KEY, { expiresIn: "1h" });
 
-// Запись в журнал входов; её ошибка вход не ломает. Гео — по локальной базе geoip-lite (без внешних запросов).
+// Запись в журнал входов; её ошибка вход не ломает.
 // Журнал хранит 30 дней: старые записи удаляются при каждой новой.
 const LOG_DAYS = 30;
 const logLogin = async (req, name, user, success) => {
   const ip = req.ip?.replace(/^::ffff:/, "") ?? null;
-  const geo = ip && geoip.lookup(ip);
   await LoginLog.destroy({ where: { createdAt: { [Op.lt]: new Date(Date.now() - LOG_DAYS * 864e5) } } })
     .catch((error) => console.error("Журнал входов:", error.message));
   return LoginLog.create({
@@ -32,7 +32,7 @@ const logLogin = async (req, name, user, success) => {
     name: String(name ?? "").slice(0, 255),
     success,
     ip,
-    geo: geo ? [geo.country, geo.city].filter(Boolean).join(", ") : null,
+    geo: geoOf(ip),
     userAgent: req.get("user-agent")?.slice(0, 500) ?? null,
   }).catch((error) => console.error("Журнал входов:", error.message));
 };
@@ -61,11 +61,14 @@ router.post("/login", wrap(async (req, res) => {
   await logLogin(req, name, user, true);
 
   const permissions = user.Roles.flatMap((role) => role.Permissions.map((p) => p.key));
-  const refreshToken = jwt.sign({ id: user.id }, REFRESH_SECRET_KEY, { expiresIn: "7d" });
-  await RefreshToken.create({ token: refreshToken, userId: user.id });
+  const sid = randomUUID();
+  const refreshToken = jwt.sign({ id: user.id, sid }, REFRESH_SECRET_KEY, { expiresIn: "7d" });
+  // Сотрудник работает с одного устройства: новый вход завершает прежние. Владельцу можно несколько.
+  if (!user.isOwner) await RefreshToken.destroy({ where: { userId: user.id } });
+  await RefreshToken.create({ id: sid, token: refreshToken, userId: user.id });
 
   const { password: _, Roles, ...safeUser } = user.toJSON();
-  res.json({ accessToken: signAccess(user.id), refreshToken, permissions, user: safeUser });
+  res.json({ accessToken: signAccess(user.id, sid), refreshToken, permissions, user: safeUser });
 }));
 
 router.post("/logout", wrap(async (req, res) => {
@@ -77,8 +80,9 @@ router.post("/refresh", async (req, res) => {
   const { refreshToken } = req.body;
   try {
     const { id } = jwt.verify(refreshToken, REFRESH_SECRET_KEY);
-    if (!(await RefreshToken.findOne({ where: { token: refreshToken } }))) throw new Error("revoked");
-    res.json({ accessToken: signAccess(id) });
+    const session = await RefreshToken.findOne({ where: { token: refreshToken } });
+    if (!session) throw new Error("revoked");
+    res.json({ accessToken: signAccess(id, session.id) });
   } catch {
     res.status(401).json({ error: "Invalid or expired Refresh Token" });
   }

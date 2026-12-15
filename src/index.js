@@ -6,7 +6,7 @@ require("dotenv").config();
 
 const { s3Public, fileUrl: s3FileUrl } = require("./s3Config");
 const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
-const { blockBanned, strike } = require("./middleware/ipBan");
+const { blockBanned, strike, loadBans } = require("./middleware/ipBan");
 const { Op } = require("sequelize");
 const { models } = require("./models");
 
@@ -97,6 +97,7 @@ if (require.main === module) {
     settings.applySettings();
     require("./services/stuckOrders").startStuckDigest();
   });
+  loadBans().catch((error) => console.error("Баны IP не загружены:", error.message));
   app.listen(appPort, () => console.log(`Приложение запущено на http://localhost:${appPort}`));
 }
 

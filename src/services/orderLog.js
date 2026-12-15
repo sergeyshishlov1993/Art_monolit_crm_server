@@ -15,6 +15,8 @@ const FIELDS = {
   source: "Источник",
   storeAddress: "Магазин",
   siteUrl: "Памятник на сайте",
+  readyDate: "Готовность",
+  installDate: "Установка",
   totalPrice: "Сумма",
   sale: "Скидка",
 };

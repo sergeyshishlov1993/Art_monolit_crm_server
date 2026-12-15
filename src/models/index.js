@@ -45,6 +45,8 @@ models.OrderLog = require("./OrderLog")(sequelize, DataTypes);
 models.OrderSubscriber = require("./OrderSubscriber")(sequelize, DataTypes);
 models.LoginLog = require("./LoginLog")(sequelize, DataTypes);
 models.ErrorLog = require("./ErrorLog")(sequelize, DataTypes);
+models.StockLog = require("./StockLog")(sequelize, DataTypes);
+models.IpBan = require("./IpBan")(sequelize, DataTypes);
 
 models.User.belongsToMany(models.Role, {
   through: models.UserRole,
