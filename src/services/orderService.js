@@ -27,6 +27,7 @@ const { selectStatus } = require("./statusService");
 const { Op, literal } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
 const { orderTotals } = require("../utils/orderTotals");
+const { variantList } = require("../utils/variants");
 const { syncPaid } = require("./payments");
 
 async function createOrder(
@@ -79,6 +80,7 @@ async function createOrder(
         publicToken: null,
         archivedAt: null,
         preOrderId: preOrderId || null,
+        variants: preOrderId ? variantList(orderData.variants) : null,
         order_number: `${prefix}-${last}`,
       },
       { transaction }

@@ -72,7 +72,7 @@ async function updateOrder(
 
     // Статус меняется только через change-status-order; номер, магазин и связь с просчётом не правятся.
     // Оплаченное меняют только оплаты (services/payments): prepayment из формы не берём.
-    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, archivedAt, managerId, paidAt, statusChangedAt, publicToken, clientOpenedAt, stuckNotifiedAt, readyNotifiedFor, installNotifiedFor, storeAddress, ...fields } = orderData;
+    const { id: _id, order_number, createdAt, updatedAt, status, preOrderId, variants, archivedAt, managerId, paidAt, statusChangedAt, publicToken, clientOpenedAt, stuckNotifiedAt, readyNotifiedFor, installNotifiedFor, storeAddress, ...fields } = orderData;
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
     transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: правка`;
     await syncPaid(order, transaction);

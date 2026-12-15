@@ -29,6 +29,7 @@ module.exports = (sequelize) => {
     callbackUserId: Sequelize.CHAR(36), // кто поставил «Перезвонить» — ему и напоминание
     siteLeadId: { type: Sequelize.UUID, allowNull: true, unique: true },
     siteLeadAttribution: Sequelize.JSON,
+    variants: Sequelize.JSON, // номера вариантов по порядку; null — один
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

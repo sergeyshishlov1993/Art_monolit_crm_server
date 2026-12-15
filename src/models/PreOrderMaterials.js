@@ -13,6 +13,7 @@ module.exports = (sequelize) => {
       allowNull: false,
     },
     warehouseId: { type: Sequelize.CHAR(36), allowNull: true },
+    variant: { type: Sequelize.INTEGER, allowNull: false, defaultValue: 1 }, // номер варианта просчёта
     name: Sequelize.STRING,
     price: money("price"),
     quantity: Sequelize.FLOAT,

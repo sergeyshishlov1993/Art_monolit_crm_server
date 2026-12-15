@@ -10,6 +10,7 @@ const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
 const offers = require("../services/offers");
+const { variantOf, variantList } = require("../utils/variants");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function siteLead(id) {
@@ -66,8 +67,8 @@ const notFound = (res) => res.status(404).json({ message: "Просчёт не �
 
 async function handlePreOrderItems(items, parentId, transaction, Model) {
   if (!items?.length) return;
-  for (const { quantity, ...rest } of items) {
-    await Model.create({ ...rest, quantity: quantity ?? 1, parentId }, { transaction });
+  for (const { quantity, variant, ...rest } of items) {
+    await Model.create({ ...rest, quantity: quantity ?? 1, variant: variantOf(variant), parentId }, { transaction });
   }
 }
 
@@ -197,11 +198,11 @@ router.get("/:id/offer", wrap(async (req, res) => {
 router.put("/:id/offer", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
   if (!inStore(req, preOrder)) return notFound(res);
-  const { product, mockups = [], photos = [], hidden = [] } = req.body ?? {};
+  const { product, mockups = [], mockupVariants, photos = [], hidden = [] } = req.body ?? {};
   const accessories = offers.accessoriesOf(req.body?.accessories);
   if (!offers.isKeys(mockups) || !offers.isKeys(photos) || !offers.isIds(hidden)) return res.status(400).json({ message: "Неверные картинки предложения" });
   if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
-  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories: req.body?.accessories && accessories, hidden });
+  await offers.publish(preOrder, { product: !!product, mockups, mockupVariants, photos, accessories: req.body?.accessories && accessories, hidden });
   res.json(await offers.offerState(preOrder));
 }));
 
@@ -211,7 +212,7 @@ router.post("/:id/offer/photos", wrap(async (req, res) => {
   if (!offers.isKeys([req.body?.key])) return res.status(400).json({ message: "Неверная картинка" });
   const accessories = offers.accessoriesOf(req.body.accessories);
   if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
-  if (!(await offers.addPhoto(preOrder.id, req.body.key, accessories))) return res.status(409).json({ message: "В предложении уже 10 фото: удалите лишние" });
+  if (!(await offers.addPhoto(preOrder.id, req.body.key, accessories, variantOf(req.body.variant)))) return res.status(409).json({ message: "В предложении уже 30 фото: удалите лишние" });
   res.json(await offers.offerState(preOrder));
 }));
 
@@ -251,6 +252,7 @@ router.post("/create-preorder", wrap(async (req, res) => {
   try {
     preOrder = await sequelize.transaction(async (transaction) => {
       const { number, ...fields } = preOrderData; // номер ставит БД
+      fields.variants = variantList(fields.variants);
       const created = await PreOrders.create(fields, { transaction });
       await created.reload({ transaction });
       await handlePreOrderItems(preOrderMaterials, created.id, transaction, PreOrderMaterials);
@@ -286,7 +288,9 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
 
   // Позиции пересоздаются целиком.
   await sequelize.transaction(async (transaction) => {
-    await preOrder.update(preOrderData, { transaction });
+    // Старая вкладка вариантов не присылает — остаются прежние.
+    const variants = variantList(preOrderData.variants) ?? preOrder.variants;
+    await preOrder.update({ ...preOrderData, variants }, { transaction });
     await PreOrderMaterials.destroy({ where: { parentId: id }, transaction });
     await PreOrderServices.destroy({ where: { parentId: id }, transaction });
     await PreOrderWorks.destroy({ where: { parentId: id }, transaction });
@@ -294,6 +298,8 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
     await handlePreOrderItems(preOrderServices, id, transaction, PreOrderServices);
     await handlePreOrderItems(preOrderWorks, id, transaction, PreOrderWorks);
   });
+
+  await offers.keepVariants(preOrder);
 
   res.status(200).json({ message: "Передзамовлення успішно оновлено", preOrder });
 }));

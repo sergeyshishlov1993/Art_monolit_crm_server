@@ -140,3 +140,56 @@ test("фото удалили — у клиента остаётся до обн
   assert.equal((await page(token)).status, 404);
   assert.deepEqual(deleted, [spare, photo]);
 });
+
+test("варианты: у каждого свои строки, итог и картинки; пустой клиент не видит; убранный уносит свои ИИ-фото", async () => {
+  const rows = {
+    preOrderMaterials: [{ name: "Арка", price: 100, quantity: 2, variant: 1 }, { name: "Стела", price: 300, variant: 3 }, { name: "Выбрать", price: 0, variant: 2 }],
+    preOrderWorks: [{ name: "Портрет", price: 50, variant: 3 }],
+    preOrderServices: [],
+  };
+  const { id } = (await api.request("POST", "/pre-orders/create-preorder", { token: west, body: { preOrderData: { name: "Группа", isDraft: true, variants: [1, 2, 3, "x", 3] }, ...rows } })).body.preOrder;
+  const [photo1, photo3, mockup3, draftPhoto] = [key(), key(), key(), key()];
+  await offer("POST", id, { path: "/photos", body: { key: photo1 } }); // без номера — первый вариант
+  const added = (await offer("POST", id, { path: "/photos", body: { key: photo3, variant: 3 } })).body;
+  assert.deepEqual(added.photos.map((p) => p.variant), [1, 3]);
+  const sent = (await offer("PUT", id, { body: { mockups: [mockup3], mockupVariants: { [mockup3]: 3 }, photos: [photo1, photo3] } })).body;
+  assert.deepEqual(sent.variants, [{ variant: 1, total: 200 }, { variant: 2, total: 0 }, { variant: 3, total: 350 }]);
+
+  const { variants } = (await page(sent.token)).body;
+  assert.deepEqual(variants.map((v) => [v.variant, v.total, v.materials.length, v.works.length, v.mockups.length, v.photos.length]), [[1, 200, 1, 0, 0, 1], [3, 350, 1, 1, 1, 1]]);
+  assert.ok(variants[1].photos[0].endsWith(photo3) && variants[1].mockups[0].endsWith(mockup3));
+
+  await api.request("POST", "/mockup-drafts", { token: owner, body: { draft: { name: "Макет", data: { photos: [{ url: `http://s3/${draftPhoto}` }] }, preOrderId: id, variant: 3 } } });
+  await api.request("POST", "/mockup-drafts", { token: owner, body: { draft: { name: "В заказе", data: {}, preOrderId: id, variant: 2 } } });
+  await models.Orders.create({ order_number: "з-1", name: "Группа", preOrderId: id, variants: [2] });
+
+  // старая вкладка: вариантов не прислала — список прежний
+  await api.request("PUT", `/pre-orders/update-preorder/${id}`, { token: west, body: { preOrderData: { name: "Группа" }, ...rows } });
+  assert.equal((await offer("GET", id)).body.variants.length, 3);
+  await api.request("PUT", `/pre-orders/update-preorder/${id}`, { token: west, body: { preOrderData: { variants: [1] }, ...rows } });
+  assert.deepEqual((await offer("GET", id)).body.photos.map((p) => p.key), [photo1]);
+  assert.deepEqual((await models.MockupDrafts.findAll({ where: { preOrderId: id } })).map((d) => d.name), ["В заказе"]); // макет варианта из заказа остался, другой удалён
+  assert.ok(deleted.includes(draftPhoto));
+  assert.equal((await page(sent.token)).body.variants.length, 2); // клиент видит отправленное до «Обновить»
+});
+
+test("предложение, отправленное до появления вариантов, открывается одним вариантом", async () => {
+  const { id } = await create();
+  const { token } = (await offer("PUT", id, { body: {} })).body;
+  const photo = key();
+  const data = { name: "Старое", product: null, mockups: [], photos: [photo], materials: [], works: [], services: [{ name: "Монтаж", sum: 5 }], total: 5 };
+  await models.Offer.update({ data }, { where: { token } });
+  const { variants, name } = (await page(token)).body;
+  assert.equal(name, "Старое");
+  assert.equal(variants.length, 1);
+  assert.deepEqual([variants[0].total, variants[0].services.length, variants[0].photos.length], [5, 1, 1]);
+});
+
+test("в заказ записывается, какие варианты просчёта выбраны; у макета — номер варианта", async () => {
+  const { id } = await create();
+  await api.request("POST", "/mockup-drafts", { token: owner, body: { draft: { name: "Макет", data: {}, preOrderId: id, variant: 2 } } });
+  assert.deepEqual((await api.request("GET", `/mockup-drafts?preOrderId=${id}`, { token: owner })).body.drafts.map((d) => d.variant), [2]);
+  const made = await api.request("POST", "/orders/create", { token: owner, body: { orderData: { name: "Заказ", variants: [2] }, orderDeads: [], orderMaterials: [], orderWorks: [], orderServices: [], preOrderId: id } });
+  assert.equal(made.status, 200);
+  assert.deepEqual(made.body.order.variants, [2]);
+});

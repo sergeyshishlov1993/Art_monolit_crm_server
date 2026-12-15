@@ -36,6 +36,7 @@ module.exports = (sequelize) => {
     storeAddress: Sequelize.STRING,
     isPublic: Sequelize.BOOLEAN,
     preOrderId: Sequelize.CHAR(36),
+    variants: Sequelize.JSON, // какие варианты просчёта вошли в заказ; null — все
     managerId: Sequelize.CHAR(36), // кому засчитана продажа: автор просчёта или кто создал заказ
     archivedAt: Sequelize.DATE,
     readyDate: day("readyDate", "Готовность"), // обещанная готовность

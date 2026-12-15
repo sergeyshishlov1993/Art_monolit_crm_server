@@ -2,6 +2,7 @@ const { Router } = require("express");
 const { models } = require("../models");
 const { wrap } = require("../middleware/auth");
 const { fileUrl } = require("../s3Config");
+const { sentVariants } = require("../services/offers");
 const storeContacts = require("../services/storeContacts");
 const { notify, safe } = require("../services/notifications");
 
@@ -22,13 +23,15 @@ router.get("/:token", wrap(async (req, res) => {
     }));
   }
 
-  const { mockups, photos, hidden: _hidden, ...data } = offer.data;
+  const { name, product, accessories = [] } = offer.data; // в предложениях, отправленных до появления аксессуаров, их нет
+  const variants = sentVariants(offer.data).map((v) => ({ ...v, mockups: v.mockups.map(fileUrl), photos: v.photos.map(fileUrl) }));
   res.json({
-    accessories: [], // в предложениях, отправленных до появления аксессуаров, их нет
-    ...data,
+    ...variants[0], // для вкладок со старой версией CRM
+    variants,
+    name,
+    product,
+    accessories,
     number: preOrder.number,
-    mockups: mockups.map(fileUrl),
-    photos: photos.map(fileUrl),
     publishedAt: offer.publishedAt,
     ...(await storeContacts(preOrder.storeAddress)),
   });
