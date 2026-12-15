@@ -8,7 +8,6 @@ const { notify, safe } = require("../services/notifications");
 
 // Предложение клиенту по ссылке /offer/<token>: памятник, макет, ИИ-фото, таблица цен, контакты. Без имени и телефона клиента.
 const router = Router();
-const FRONTEND = process.env.FRONTEND_URL || "https://www.art-monolit-crm.vn.ua";
 const html = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const findOffer = async (token) => {
@@ -25,7 +24,7 @@ router.get("/:token/preview", wrap(async (req, res) => {
 
   const { name, product, photos = [], mockups = [] } = offer.data;
   const key = photos[0] ?? mockups[0];
-  const image = key ? fileUrl(key) : product?.imageUrl ?? `${FRONTEND}/img/offer-banner.webp`;
+  const image = key ? fileUrl(key) : product?.imageUrl;
   const title = `Пропозиція №${preOrder.number} — ART Monolit`;
   res.type("html").send(`<!DOCTYPE html>
 <html lang="uk"><head><meta charset="UTF-8"><title>${title}</title>
@@ -33,7 +32,7 @@ router.get("/:token/preview", wrap(async (req, res) => {
 <meta property="og:site_name" content="ART Monolit">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${html(name?.trim() || "Ваша пропозиція")}">
-<meta property="og:image" content="${html(image)}">
+${image ? `<meta property="og:image" content="${html(image)}">` : ""}
 <meta name="twitter:card" content="summary_large_image">
 </head><body><a href="/offer/${token}?v=1">${title}</a><script>location.replace("/offer/${token}?v=1")</script></body></html>`);
 }));

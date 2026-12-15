@@ -205,7 +205,7 @@ test("предпросмотр ссылки: картинка предложен
 
   const { token } = (await offer("PUT", id, { body: {} })).body;
   const empty = await preview(token);
-  assert.ok(image(empty.text).endsWith("/img/offer-banner.webp"));
+  assert.ok(!empty.text.includes("og:image"));
   assert.ok(!empty.text.includes('"><script>"'));
   assert.ok(empty.text.includes("&quot;&gt;&lt;script&gt;"));
 
