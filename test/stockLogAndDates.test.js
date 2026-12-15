@@ -70,27 +70,66 @@ test("сроки: сохраняются, чистятся, пишутся в и
   const { id } = (await call("POST", "/orders/create", order([], { readyDate: "2026-12-20", installDate: "" }))).body.order;
   const get = async () => (await call("GET", `/orders/${id}`)).body.order;
   assert.deepEqual([(await get()).readyDate, (await get()).installDate], ["2026-12-20", null]);
-  await call("PUT", `/orders/update/${id}`, order([], { readyDate: "", installDate: "2026-12-25" }));
+  await call("PUT", `/orders/update/${id}`, order([], { readyDate: "", installDate: "2026-12-25", installTime: "10:30" }));
   assert.deepEqual([(await get()).readyDate, (await get()).installDate], [null, "2026-12-25"]);
   await new Promise((r) => setTimeout(r, 100)); // история пишется в фоне
   const history = (await call("GET", `/orders/${id}/log`)).body.items.map((i) => i.text).join("\n");
-  assert.match(history, /Готовность: 2026-12-20 → —; Установка: — → 2026-12-25/);
+  assert.match(history, /Готовность: 2026-12-20 → —; Установка: — → 2026-12-25; Время установки: — → 10:30/);
   for (const bad of ["завтра", "2026-02-31"]) {
-    assert.equal((await call("PUT", `/orders/update/${id}`, order([], { installDate: bad }))).status, 400, bad);
+    assert.equal((await call("PUT", `/orders/update/${id}`, order([], { installDate: bad, installTime: "10:00" }))).status, 400, bad);
     assert.equal((await call("POST", "/orders/create", order([], { readyDate: bad }))).status, 400, bad);
+  }
+  for (const installTime of ["", "25:00", "9:00"]) { // время обязательно вместе с днём
+    assert.equal((await call("PUT", `/orders/update/${id}`, order([], { installDate: "2026-12-26", installTime }))).status, 400, installTime);
   }
 });
 
 test("календарь установок: период, без отменённых, сотрудник видит только свой магазин", async () => {
-  const make = async (installDate, storeAddress) => (await call("POST", "/orders/create", order([], { installDate, storeAddress }))).body.order.id;
+  const make = async (installDate, storeAddress, installTime = "10:00") => (await call("POST", "/orders/create", order([], { installDate, installTime, storeAddress }))).body.order.id;
   const [a, b, cancelled, outside] = [await make("2030-05-01", "Север"), await make("2030-05-31", "Юг"), await make("2030-05-10", "Север"), await make("2030-06-01", "Север")];
   await call("PUT", "/orders/change-status-order", { orderId: cancelled, statuses: ["cancelled"], name: "x" });
   const list = async (token) => (await api.request("GET", "/orders/installations?from=2030-05-01&to=2030-05-31", { token })).body.map((o) => o.id);
   assert.deepEqual(await list(owner), [a, b]);
   assert.ok(!(await list(owner)).includes(outside));
+  const early = await make("2030-05-01", "Север", "08:30"); // внутри дня — по времени
+  assert.deepEqual(await list(owner), [early, a, b]);
 
   const role = (await call("POST", "/owner/create-role-with-permissions", { name: "Календарь", permissionIds: ["orders"] })).body.role.id;
   await call("POST", "/owner/create-user", { name: "calendar", password: "calendar-1", roleId: role, address: "Юг" });
   assert.deepEqual(await list(await api.login("calendar", "calendar-1")), [b]);
   assert.equal((await call("GET", "/orders/installations?from=x")).status, 400);
+});
+
+test("назначить установку из календаря: право, магазин, закрытые заказы, история", async () => {
+  const role = async (name, permissionIds) => (await call("POST", "/owner/create-role-with-permissions", { name, permissionIds })).body.role.id;
+  const user = async (name, roleId, address) => {
+    await call("POST", "/owner/create-user", { name, password: "calendar-1", roleId, address });
+    return api.login(name, "calendar-1");
+  };
+  const writer = await role("Пишет", ["orders", "can_write_orders"]);
+  const west = await user("запад", writer, "Запад");
+  const east = await user("восток", writer, "Восток");
+  const workshop = await user("цех запад", await role("Читает", ["orders"]), "Запад");
+  const make = async (extra = {}) => (await call("POST", "/orders/create", order([], { storeAddress: "Запад", ...extra }))).body.order.id;
+  const set = (token, id, installDate, installTime = "10:00") => api.request("PUT", `/orders/${id}/install-date`, { token, body: { installDate, installTime } });
+
+  const dated = await make({ installDate: "2031-01-01", installTime: "09:00" });
+  const free = await make({ first_name: "Мария" });
+  const done = await make();
+  await call("PUT", "/orders/change-status-order", { orderId: done, statuses: ["completed"], name: "x" });
+  const candidates = async (token, search = "") => (await api.request("GET", `/orders/installations/candidates?search=${encodeURIComponent(search)}`, { token })).body.map((o) => o.id);
+  assert.deepEqual(await candidates(west), [free, dated]); // сначала без даты, завершённого нет
+  assert.deepEqual(await candidates(west, "Мария"), [free]);
+  assert.deepEqual(await candidates(east), []);
+
+  assert.equal((await set(workshop, free, "2031-01-02")).status, 403);
+  assert.equal((await set(east, free, "2031-01-02")).status, 404);
+  assert.equal((await set(west, free, "2031-02-31")).status, 400);
+  assert.equal((await set(west, free, "2031-01-02", null)).status, 400);
+  assert.equal((await set(west, done, "2031-01-02")).status, 409);
+  assert.deepEqual((await set(west, free, "2031-01-02")).body, { installDate: "2031-01-02", installTime: "10:00" });
+  assert.deepEqual((await set(west, free, null)).body, { installDate: null, installTime: null });
+  await new Promise((r) => setTimeout(r, 100)); // история пишется в фоне
+  const texts = (await call("GET", `/orders/${free}/log`)).body.items.map((i) => i.text);
+  assert.deepEqual(texts.slice(0, 2), ["Календарь: Установка: 2031-01-02 → —; Время установки: 10:00 → —", "Календарь: Установка: — → 2031-01-02; Время установки: — → 10:00"]);
 });

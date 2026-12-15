@@ -2,12 +2,10 @@ const express = require("express");
 const { models } = require("../models");
 const { wrap } = require("../middleware/auth");
 const { statusOptions } = require("../services/statusService");
-const { getSetting } = require("../services/settings");
+const storeContacts = require("../services/storeContacts");
 const { clientBotName } = require("../services/clientBot");
 const { notify, safe } = require("../services/notifications");
 const { logOrder } = require("../services/orderLog");
-
-const SITE = "https://art-monolit.com.ua";
 
 // Страница клиента по ссылке /status/<token>: номер, этапы, макет, контакты. Без цен и личных данных.
 const router = express.Router();
@@ -41,11 +39,8 @@ router.get("/:token", wrap(async (req, res) => {
       .map(([key, label]) => ({ key, label, done: Boolean(done[key]) || key === order.status })),
     mockups: images("mockups"),
     installed: images("installed"),
-    storeAddress: order.storeAddress && order.storeAddress !== "Все магазины" ? order.storeAddress : null,
     productUrl: order.siteUrl,
-    // Телефон магазина заказа, иначе общий из «Настроек».
-    phone: (order.storeAddress && (await models.Stores.findOne({ where: { name: order.storeAddress } }))?.phone) || getSetting("client.phone") || null,
-    site: getSetting("client.site") || SITE,
+    ...(await storeContacts(order.storeAddress)),
     telegramBot: clientBotName(), // null — бот для клиентов не подключён
   });
 }));

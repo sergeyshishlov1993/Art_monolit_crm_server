@@ -9,6 +9,7 @@ const { kyivDayRange } = require("../utils/kyivDate");
 const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
+const offers = require("../services/offers");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function siteLead(id) {
@@ -186,6 +187,37 @@ router.put("/callback/:id", wrap(async (req, res) => {
   res.json({ callbackAt: preOrder.callbackAt });
 }));
 
+// Предложение клиенту: ИИ-фото добавляет менеджер, отправка фиксирует сохранённый просчёт.
+router.get("/:id/offer", wrap(async (req, res) => {
+  const preOrder = await PreOrders.findByPk(req.params.id);
+  if (!inStore(req, preOrder)) return notFound(res);
+  res.json(await offers.offerState(preOrder));
+}));
+
+router.put("/:id/offer", wrap(async (req, res) => {
+  const preOrder = await PreOrders.findByPk(req.params.id);
+  if (!inStore(req, preOrder)) return notFound(res);
+  const { product, mockups = [], photos = [] } = req.body ?? {};
+  if (!offers.isKeys(mockups) || !offers.isKeys(photos)) return res.status(400).json({ message: "Неверные картинки предложения" });
+  await offers.publish(preOrder, { product: !!product, mockups, photos });
+  res.json(await offers.offerState(preOrder));
+}));
+
+router.post("/:id/offer/photos", wrap(async (req, res) => {
+  const preOrder = await PreOrders.findByPk(req.params.id);
+  if (!inStore(req, preOrder)) return notFound(res);
+  if (!offers.isKeys([req.body?.key])) return res.status(400).json({ message: "Неверная картинка" });
+  if (!(await offers.addPhoto(preOrder.id, req.body.key))) return res.status(409).json({ message: "В предложении уже 10 фото: удалите лишние" });
+  res.json(await offers.offerState(preOrder));
+}));
+
+router.delete("/:id/offer/photos", wrap(async (req, res) => {
+  const preOrder = await PreOrders.findByPk(req.params.id);
+  if (!inStore(req, preOrder)) return notFound(res);
+  await offers.removePhoto(preOrder.id, String(req.query.key ?? ""));
+  res.json(await offers.offerState(preOrder));
+}));
+
 router.get("/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const order = await PreOrders.findOne({
@@ -272,6 +304,7 @@ router.delete("/remove-order/:orderId", wrap(async (req, res) => {
     await PreOrderWorks.destroy({ where: { parentId: orderId }, transaction });
     await PreOrders.destroy({ where: { id: orderId }, transaction });
   });
+  await offers.removeOffer(orderId);
 
   res.status(200).json({ message: "Замовлення успішно видалено" });
 }));

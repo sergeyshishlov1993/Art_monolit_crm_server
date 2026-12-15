@@ -55,29 +55,47 @@ async function remindCallbacks(now = new Date()) {
   return due.length;
 }
 
-// Сроки: «завтра установка» и «готовность просрочена» — колокольчик менеджеру, один раз на каждую дату.
+// Об установке знают менеджер заказа, сотрудники его магазина и владелец.
+async function installAudience(order) {
+  const users = await models.User.findAll({
+    where: { [Op.or]: [{ isOwner: true }, ...(order.storeAddress ? [{ address: order.storeAddress }] : [])] },
+    attributes: ["id"],
+  });
+  return [order.managerId, ...users.map((u) => u.id)];
+}
+
+// Сроки: установка — за день и в сам день, один раз на каждый день и время; «готовность просрочена» — менеджеру, один раз на дату.
 async function remindDates(now = new Date()) {
   const today = now.toLocaleDateString("sv-SE", { timeZone: "Europe/Kyiv" });
   const tomorrow = new Date(Date.parse(today) + DAY).toISOString().slice(0, 10);
-  const pending = (field, notified, date, closed) => models.Orders.findAll({
+  const time = now.toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit" });
+  const label = (o) => [`заказ №${o.order_number.toUpperCase()}`, [o.first_name, o.second_name].filter(Boolean).join(" ")].filter(Boolean).join(" — ");
+  const link = (o) => `/read-order?id=${o.id}`;
+
+  // Ключ напоминания меняется вместе с днём или временем: перенесли — напомним снова.
+  const key = (o) => `${o.installDate} ${o.installTime ?? ""} ${o.installDate === today ? "today" : "tomorrow"}`;
+  const installs = (await models.Orders.findAll({
+    where: { archivedAt: null, status: { [Op.notIn]: ["completed", "cancelled"] }, installDate: [today, tomorrow] },
+  })).filter((o) => o.installNotifiedFor !== key(o) && !(o.installDate === today && o.installTime && o.installTime < time));
+  for (const o of installs) {
+    const when = `${o.installDate === today ? "Сегодня" : "Завтра"} установка${o.installTime ? ` в ${o.installTime}` : ""}`;
+    await notify(await installAudience(o), { type: "install", title: `${when}: ${[label(o), o.address].filter(Boolean).join(", ")}`, link: link(o) });
+    await o.update({ installNotifiedFor: key(o) });
+  }
+
+  // На «Установке» памятник уже готов.
+  const overdue = await models.Orders.findAll({
     where: {
       archivedAt: null,
-      status: { [Op.notIn]: closed },
-      [field]: date,
-      [notified]: { [Op.or]: [null, { [Op.ne]: col(field) }] },
+      status: { [Op.notIn]: ["installation", "completed", "cancelled"] },
+      readyDate: { [Op.lt]: today },
+      readyNotifiedFor: { [Op.or]: [null, { [Op.ne]: col("readyDate") }] },
     },
   });
-  const remind = async (o, field, notified, type, text) => {
-    const who = [o.first_name, o.second_name].filter(Boolean).join(" ");
-    await notify(o.managerId, { type, title: `${text}: заказ №${o.order_number.toUpperCase()}${who && ` — ${who}`}${type === "install" && o.address ? `, ${o.address}` : ""}`, link: `/read-order?id=${o.id}` });
-    await o.update({ [notified]: o[field] });
-  };
-
-  const installs = await pending("installDate", "installNotifiedFor", tomorrow, ["completed", "cancelled"]);
-  for (const o of installs) await remind(o, "installDate", "installNotifiedFor", "install", "Завтра установка");
-  // На «Установке» памятник уже готов.
-  const overdue = await pending("readyDate", "readyNotifiedFor", { [Op.lt]: today }, ["installation", "completed", "cancelled"]);
-  for (const o of overdue) await remind(o, "readyDate", "readyNotifiedFor", "overdue", `Готовность просрочена (${o.readyDate.split("-").reverse().join(".")})`);
+  for (const o of overdue) {
+    await notify(o.managerId, { type: "overdue", title: `Готовность просрочена (${o.readyDate.split("-").reverse().join(".")}): ${label(o)}`, link: link(o) });
+    await o.update({ readyNotifiedFor: o.readyDate });
+  }
   return installs.length + overdue.length;
 }
 

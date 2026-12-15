@@ -29,6 +29,7 @@ app.get("/health", (req, res) => res.json({ status: "ok" }));
 app.use("/auth", require("./routes/auth"));
 // Страница клиента по ссылке — без входа.
 app.use("/public/orders", require("./routes/publicOrder"));
+app.use("/public/offers", require("./routes/publicOffer"));
 // Колокольчик — у каждого свой, прав не нужно.
 app.use("/notifications", authenticate, require("./routes/notifications"));
 app.use("/arrival", authenticate, can("arrival"), require("./routes/arrival"));

@@ -115,36 +115,63 @@ test("перезвонить: дата в просчёте, напоминани
   assert.equal((await bell(owner)).items[0].title, "Перезвонить: клиент — Старый");
 });
 
-test("сроки: завтра установка и просроченная готовность — менеджеру один раз, после переноса снова", async () => {
+test("сроки: завтра установка и просроченная готовность — один раз, после переноса снова", async () => {
   const now = new Date("2026-12-14T22:30:00Z"); // в Киеве уже 15 декабря
   const orderData = { name: "Памятник", first_name: "Иван", address: "Запорожье" };
   const make = async (dates) => (await api.request("POST", "/orders/create", { token: manager, body: { ...items, orderData: { ...orderData, ...dates } } })).body.order;
   const save = (id, dates) => api.request("PUT", `/orders/update/${id}`, { token: manager, body: { ...items, orderData: { ...orderData, ...dates } } });
 
   await make({}); // без дат
-  await make({ readyDate: "2026-12-15", installDate: "2026-12-17" }); // ещё не срок
-  const order = await make({ readyDate: "2026-12-14", installDate: "2026-12-16" });
+  await make({ readyDate: "2026-12-15", installDate: "2026-12-17", installTime: "10:00" }); // ещё не срок
+  const order = await make({ readyDate: "2026-12-14", installDate: "2026-12-16", installTime: "10:00" });
   const no = order.order_number.toUpperCase();
   assert.equal(await remindDates(now), 2);
   assert.equal(await remindDates(now), 0);
   assert.deepEqual((await bell(manager)).items.map((n) => `${n.type} ${n.title}`).sort(), [
-    `install Завтра установка: заказ №${no} — Иван, Запорожье`,
+    `install Завтра установка в 10:00: заказ №${no} — Иван, Запорожье`,
     `overdue Готовность просрочена (14.12.2026): заказ №${no} — Иван`,
   ]);
 
-  await save(order.id, { readyDate: "2026-12-14", installDate: "2026-12-16" }); // сохранили без переноса
+  await save(order.id, { readyDate: "2026-12-14", installDate: "2026-12-16", installTime: "10:00" }); // сохранили без переноса
   assert.equal(await remindDates(now), 0);
-  await save(order.id, { readyDate: "2026-12-10", installDate: "2026-12-16" }); // перенесли готовность
+  await save(order.id, { readyDate: "2026-12-10", installDate: "2026-12-16", installTime: "10:00" }); // перенесли готовность
   assert.equal(await remindDates(now), 1);
 
   // На «Установке» готовность не просрочена, у завершённого и архивного напоминаний нет.
   for (const closed of [{ status: "completed" }, { archivedAt: new Date() }]) {
-    const o = await make({ readyDate: "2026-12-01", installDate: "2026-12-16" });
+    const o = await make({ readyDate: "2026-12-01", installDate: "2026-12-16", installTime: "10:00" });
     await models.Orders.update(closed, { where: { id: o.id } });
   }
   const installing = await make({ readyDate: "2026-12-01" });
   await models.Orders.update({ status: "installation" }, { where: { id: installing.id } });
   assert.equal(await remindDates(now), 0);
+});
+
+test("установка: менеджеру, магазину и владельцу; за день, в сам день и после смены времени", async () => {
+  await models.Orders.destroy({ where: {} });
+  const eve = new Date("2026-12-15T08:00:00Z");
+  const morning = new Date("2026-12-15T22:30:00Z"); // в Киеве 00:30, 16 декабря
+  const order = await models.Orders.create({ order_number: "у-1", status: "new", name: "Памятник", first_name: "Иван", storeAddress: "Установочный", installDate: "2026-12-16", installTime: "10:00" });
+  const role = (await api.request("POST", "/owner/create-role-with-permissions", { token: owner, body: { name: "установка", permissionIds: ["orders"] } })).body.role.id;
+  const user = async (name, address) => {
+    await api.request("POST", "/owner/create-user", { token: owner, body: { name, password: "pass-123", roleId: role, address } });
+    return api.login(name, "pass-123");
+  };
+  const [same, other] = [await user("уст свой", "Установочный"), await user("уст чужой", "Другой")];
+  const titles = async (token) => (await bell(token)).items.filter((n) => n.title.includes("№У-1")).map((n) => n.title.split(":").slice(0, 2).join(":")).sort();
+
+  for (const now of [eve, eve, morning, morning]) await remindDates(now);
+  const both = ["Завтра установка в 10:00", "Сегодня установка в 10:00"];
+  assert.deepEqual(await titles(same), both); // менеджера у заказа нет — магазин и владелец всё равно знают
+  assert.deepEqual(await titles(owner), both);
+  assert.deepEqual(await titles(other), []);
+
+  await order.reload();
+  await order.update({ installTime: "14:00" });
+  await remindDates(new Date("2026-12-16T13:00:00Z")); // 15:00 — время уже прошло
+  assert.deepEqual(await titles(same), both);
+  await remindDates(morning);
+  assert.deepEqual(await titles(same), [...both, "Сегодня установка в 14:00"]);
 });
 
 test("фото с установки: необязательны, сохраняются и видны клиенту отдельно от макета", async () => {

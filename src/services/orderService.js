@@ -24,7 +24,7 @@ const {
 const { sendOrderUpdateMessage } = require("./notificationService");
 const { handleOrderPhotos } = require("./photoService");
 const { selectStatus } = require("./statusService");
-const { Op } = require("sequelize");
+const { Op, literal } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
 const { orderTotals } = require("../utils/orderTotals");
 const { syncPaid } = require("./payments");
@@ -216,6 +216,8 @@ async function setOrderArchived(id, archived, storeAddress) {
   });
 }
 
+const CALENDAR_FIELDS = ["id", "order_number", "name", "first_name", "second_name", "phone", "address", "storeAddress", "status", "installDate", "installTime"];
+
 // Календарь установок: заказы с датой установки за период, без отменённых. Завершённые видны и из архива.
 async function getInstallations({ from, to, storeAddress }) {
   return Orders.findAll({
@@ -227,14 +229,25 @@ async function getInstallations({ from, to, storeAddress }) {
       ],
       ...(storeAddress && { storeAddress }),
     },
-    attributes: ["id", "order_number", "name", "first_name", "second_name", "phone", "address", "storeAddress", "status", "installDate"],
-    order: [["installDate", "ASC"], ["createdAt", "ASC"]],
+    attributes: CALENDAR_FIELDS,
+    order: [["installDate", "ASC"], ["installTime", "ASC"], ["createdAt", "ASC"]],
+  });
+}
+
+// Кого можно поставить на день: активные заказы, сначала без даты установки. Больше 50 — уточняют поиском.
+async function getInstallCandidates({ search, storeAddress }) {
+  return Orders.findAll({
+    where: { ...orderFilters({ search, storeAddress }), status: { [Op.notIn]: ["completed", "cancelled"] } },
+    attributes: CALENDAR_FIELDS,
+    order: [[literal("installDate IS NOT NULL"), "ASC"], ["createdAt", "DESC"]],
+    limit: 50,
   });
 }
 
 module.exports = {
   createOrder,
   getInstallations,
+  getInstallCandidates,
   getOrders,
   getOrderById,
   getOrdersWithTotal,

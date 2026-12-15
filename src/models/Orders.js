@@ -40,8 +40,13 @@ module.exports = (sequelize) => {
     archivedAt: Sequelize.DATE,
     readyDate: day("readyDate", "Готовность"), // обещанная готовность
     installDate: day("installDate", "Установка"), // день установки
+    installTime: {
+      type: Sequelize.STRING(5), // ЧЧ:ММ, обязательно вместе с днём установки
+      set(value) { this.setDataValue("installTime", value || null); },
+      validate: { is: { args: /^([01]\d|2[0-3]):[0-5]\d$/, msg: "Время установки: неверное время" } },
+    },
     readyNotifiedFor: Sequelize.DATEONLY, // о каком сроке менеджеру уже напомнили (перенесли — напомним снова)
-    installNotifiedFor: Sequelize.DATEONLY,
+    installNotifiedFor: Sequelize.STRING(30), // последнее напоминание: «день время today|tomorrow»
     paidAt: Sequelize.DATE, // «Оплачен полностью»: ставится сам, когда оплаты покрыли сумму заказа (services/payments)
     statusChangedAt: Sequelize.DATE, // для «застрявших» заказов
     publicToken: Sequelize.STRING(40), // ссылка для клиента /status/<token>
@@ -65,6 +70,13 @@ module.exports = (sequelize) => {
     updatedAt: {
       type: Sequelize.DATE,
       allowNull: false,
+    },
+  }, {
+    validate: {
+      // Только при смене дня или времени: старая установка без времени не мешает менять статус.
+      installTimeRequired() {
+        if (this.installDate && !this.installTime && (this.changed("installDate") || this.changed("installTime"))) throw new Error("Укажите время установки");
+      },
     },
   });
 

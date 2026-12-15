@@ -6,6 +6,7 @@ const {
   createOrder,
   getOrders,
   getInstallations,
+  getInstallCandidates,
   getOrderById,
   setOrderArchived,
   getOrdersWithTotal,
@@ -50,6 +51,25 @@ router.get("/installations", wrap(async (req, res) => {
   const { from, to } = req.query;
   if (![from, to].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)))) return res.status(400).json({ message: "Период: from и to в формате ГГГГ-ММ-ДД" });
   res.json(await getInstallations({ from, to, storeAddress: scoped(req) }));
+}));
+
+router.get("/installations/candidates", wrap(async (req, res) => {
+  res.json(await getInstallCandidates({ search: req.query.search, storeAddress: scoped(req) }));
+}));
+
+// День и время установки из календаря; installDate: null — убрать с календаря.
+router.put("/:id/install-date", wrap(async (req, res) => {
+  const order = await findOwnOrder(req, req.params.id);
+  if (!order) return notFound(res);
+  if (order.archivedAt || ["completed", "cancelled"].includes(order.status)) {
+    return res.status(409).json({ message: "У завершённого, отменённого или архивного заказа день установки не меняется" });
+  }
+  const before = order.toJSON();
+  const { installDate, installTime } = req.body;
+  await order.update({ installDate, installTime: installDate ? installTime : null });
+  const changes = diffOrder(before, order.toJSON());
+  if (changes) logOrder(order.id, req.currentUser.id, `Календарь: ${changes}`);
+  res.json({ installDate: order.installDate, installTime: order.installTime });
 }));
 
 router.get("/:id", wrap(async (req, res) => {

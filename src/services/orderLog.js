@@ -17,6 +17,7 @@ const FIELDS = {
   siteUrl: "Памятник на сайте",
   readyDate: "Готовность",
   installDate: "Установка",
+  installTime: "Время установки",
   totalPrice: "Сумма",
   sale: "Скидка",
 };
