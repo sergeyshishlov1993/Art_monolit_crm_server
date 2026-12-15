@@ -47,11 +47,13 @@ test("клиент видит снимок: цены, картинки, без �
   const { id } = await create();
   const [mockup, photo, hidden] = [key(), key(), key()];
   for (const k of [photo, hidden]) assert.equal((await offer("POST", id, { path: "/photos", body: { key: k } })).status, 200);
-  const sent = (await offer("PUT", id, { body: { product: true, mockups: [mockup], photos: [photo] } })).body;
+  const sent = (await offer("PUT", id, { body: { product: true, mockups: [mockup], photos: [photo], hidden: [hidden] } })).body;
+  assert.deepEqual(sent.published.hidden, [hidden]); // снятая галочка запомнилась
   assert.match(sent.token, /^[0-9a-f]{32}$/);
 
   const first = await page(sent.token);
   assert.equal(first.status, 200);
+  assert.ok(!("hidden" in first.body) && !JSON.stringify(first.body).includes(hidden));
   assert.deepEqual(first.body.materials, [{ name: "Стела", price: 1000, quantity: 2, sum: 2000 }]);
   assert.deepEqual(first.body.works, [{ name: "На стелі: Портрет", sum: 2000 }]);
   assert.deepEqual(first.body.services, [{ name: "Монтаж", sum: 500.5 }]);
@@ -115,6 +117,7 @@ test("права, чужой магазин, неверные картинки �
     assert.equal((await offer("PUT", id, { body: { mockups: [bad] } })).status, 400);
     assert.equal((await offer("POST", id, { path: "/photos", body: { key: bad } })).status, 400);
   }
+  for (const bad of ["x", [1], ["x".repeat(65)]]) assert.equal((await offer("PUT", id, { body: { hidden: bad } })).status, 400);
   const foreign = key(); // фото, которого нет в этом предложении, клиенту не попадёт
   const { token } = (await offer("PUT", id, { body: { photos: [foreign] } })).body;
   assert.deepEqual((await page(token)).body.photos, []);

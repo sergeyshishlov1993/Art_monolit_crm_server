@@ -197,11 +197,11 @@ router.get("/:id/offer", wrap(async (req, res) => {
 router.put("/:id/offer", wrap(async (req, res) => {
   const preOrder = await PreOrders.findByPk(req.params.id);
   if (!inStore(req, preOrder)) return notFound(res);
-  const { product, mockups = [], photos = [] } = req.body ?? {};
+  const { product, mockups = [], photos = [], hidden = [] } = req.body ?? {};
   const accessories = offers.accessoriesOf(req.body?.accessories);
-  if (!offers.isKeys(mockups) || !offers.isKeys(photos)) return res.status(400).json({ message: "Неверные картинки предложения" });
+  if (!offers.isKeys(mockups) || !offers.isKeys(photos) || !offers.isIds(hidden)) return res.status(400).json({ message: "Неверные картинки предложения" });
   if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
-  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories: req.body?.accessories && accessories });
+  await offers.publish(preOrder, { product: !!product, mockups, photos, accessories: req.body?.accessories && accessories, hidden });
   res.json(await offers.offerState(preOrder));
 }));
 

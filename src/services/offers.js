@@ -10,6 +10,7 @@ const IMAGE_KEY = /^mockups\/[0-9a-f-]{36}\.(png|jpe?g|webp)$/;
 const MAX_IMAGES = 10;
 const MAX_ACCESSORIES = 20;
 const isKeys = (keys) => Array.isArray(keys) && keys.length <= MAX_IMAGES && keys.every((key) => typeof key === "string" && IMAGE_KEY.test(key));
+const isIds = (ids) => Array.isArray(ids) && ids.length <= 100 && ids.every((id) => typeof id === "string" && id.length <= 64);
 const accessoriesOf = (list) => siteAccessories(list, MAX_ACCESSORIES); // null — не с сайта
 const removeFiles = (keys) => Promise.all(keys.map(deleteFileFromS3));
 
@@ -37,7 +38,7 @@ async function offerState(preOrder) {
     total: rows.total, // сумма просчёта сейчас
     publishedTotal: offer?.data?.total ?? null, // сумма, которую видит клиент
     // что сейчас видит клиент: форма сравнивает с отмеченным
-    published: offer?.data ? { product: !!offer.data.product, mockups: offer.data.mockups.length, photos: offer.data.photos, accessories: offer.data.accessories ?? [] } : null,
+    published: offer?.data ? { product: !!offer.data.product, mockups: offer.data.mockups.length, photos: offer.data.photos, accessories: offer.data.accessories ?? [], hidden: offer.data.hidden ?? [] } : null,
     publishedAt: offer?.publishedAt ?? null,
     openedAt: offer?.openedAt ?? null,
   };
@@ -72,8 +73,9 @@ async function removePhoto(preOrderId, key) {
 }
 
 // Отправить или обновить: ссылка остаётся прежней, содержимое — текущий сохранённый просчёт.
+// hidden — id картинок со снятой галочкой: форма при открытии снимет их снова, клиенту не отдаём.
 // accessories не прислали (вкладка со старой версией CRM) — остаются выбранные раньше.
-async function publish(preOrder, { product, mockups, photos, accessories: chosen }) {
+async function publish(preOrder, { product, mockups, photos, accessories: chosen, hidden }) {
   const rows = await offerRows(preOrder.id);
   const old = await withOffer(preOrder.id, async (offer, transaction) => {
     const previous = offer.data;
@@ -84,7 +86,7 @@ async function publish(preOrder, { product, mockups, photos, accessories: chosen
       token: offer.token ?? randomBytes(16).toString("hex"),
       publishedAt: new Date(),
       accessories,
-      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, accessories, ...rows },
+      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, accessories, hidden, ...rows },
     }, { transaction });
     return previous && [...previous.mockups, ...previous.photos].filter((key) => ![...mockups, ...offer.photos].includes(key));
   });
@@ -98,4 +100,4 @@ async function removeOffer(preOrderId) {
   await removeFiles([...new Set([...offer.photos, ...(offer.data?.mockups ?? []), ...(offer.data?.photos ?? [])])]);
 }
 
-module.exports = { isKeys, accessoriesOf, offerState, addPhoto, removePhoto, publish, removeOffer };
+module.exports = { isKeys, isIds, accessoriesOf, offerState, addPhoto, removePhoto, publish, removeOffer };

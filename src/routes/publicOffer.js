@@ -22,7 +22,7 @@ router.get("/:token", wrap(async (req, res) => {
     }));
   }
 
-  const { mockups, photos, ...data } = offer.data;
+  const { mockups, photos, hidden: _hidden, ...data } = offer.data;
   res.json({
     accessories: [], // в предложениях, отправленных до появления аксессуаров, их нет
     ...data,
