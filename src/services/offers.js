@@ -12,6 +12,8 @@ const { orderTotals, round2 } = require("../utils/orderTotals");
 const IMAGE_KEY = /^mockups\/[0-9a-f-]{36}\.(png|jpe?g|webp)$/;
 const MAX_IMAGES = 30; // на все варианты просчёта
 const MAX_ACCESSORIES = 20;
+const CITIES = ["cherkasy", "zaporizhzhia"]; // баннер предложения; коды как в заявках сайта
+const cityOf = (city) => (CITIES.includes(city) ? city : null);
 const isKeys = (keys) => Array.isArray(keys) && keys.length <= MAX_IMAGES && keys.every((key) => typeof key === "string" && IMAGE_KEY.test(key));
 const isIds = (ids) => Array.isArray(ids) && ids.length <= 100 && ids.every((id) => typeof id === "string" && id.length <= 64);
 const accessoriesOf = (list) => siteAccessories(list, MAX_ACCESSORIES); // null — не с сайта
@@ -46,13 +48,14 @@ async function offerState(preOrder) {
     token: offer?.token ?? null,
     photos: (offer?.photos ?? []).map((key) => ({ key, url: fileUrl(key), variant: variantOf(offer.photoVariants?.[key]) })),
     accessories: offer?.accessories ?? [],
+    city: offer?.data?.city ?? cityOf(preOrder.siteLeadAttribution?.city), // null — менеджер ещё не выбрал
     product: preOrder.siteLeadAttribution?.product ?? null,
     variants: variants.map(({ variant, total }) => ({ variant, total })), // суммы просчёта сейчас
     publishedVariants: sent?.map(({ variant, total }) => ({ variant, total })) ?? null, // суммы, которые видит клиент
     total: variants[0].total, // для вкладок со старой версией CRM
     publishedTotal: offer?.data?.total ?? null,
     // что сейчас видит клиент: форма сравнивает с отмеченным
-    published: offer?.data ? { product: !!offer.data.product, mockups: offer.data.mockups.length, photos: offer.data.photos, accessories: offer.data.accessories ?? [], hidden: offer.data.hidden ?? [] } : null,
+    published: offer?.data ? { product: !!offer.data.product, mockups: offer.data.mockups.length, photos: offer.data.photos, accessories: offer.data.accessories ?? [], hidden: offer.data.hidden ?? [], city: offer.data.city ?? null } : null,
     publishedAt: offer?.publishedAt ?? null,
     openedAt: offer?.openedAt ?? null,
   };
@@ -103,8 +106,8 @@ async function keepVariants({ id, variants }) {
 // Отправить или обновить: ссылка остаётся прежней, содержимое — текущий сохранённый просчёт.
 // hidden — id картинок со снятой галочкой: форма при открытии снимет их снова, клиенту не отдаём.
 // mockupVariants — { ключ картинки: номер варианта }. Пустой вариант (ни строк, ни картинок) клиенту не показываем.
-// accessories не прислали (вкладка со старой версией CRM) — остаются выбранные раньше.
-async function publish(preOrder, { product, mockups, mockupVariants, photos, accessories: chosen, hidden }) {
+// accessories и city не прислали (вкладка со старой версией CRM) — остаются выбранные раньше.
+async function publish(preOrder, { product, mockups, mockupVariants, photos, accessories: chosen, hidden, city }) {
   const rows = await offerVariants(preOrder);
   const old = await withOffer(preOrder.id, async (offer, transaction) => {
     const previous = offer.data;
@@ -122,7 +125,7 @@ async function publish(preOrder, { product, mockups, mockupVariants, photos, acc
       token: offer.token ?? randomBytes(16).toString("hex"),
       publishedAt: new Date(),
       accessories,
-      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, accessories, hidden, total: rows[0].total, variants },
+      data: { name: preOrder.name, product: product && siteProduct ? { name: siteProduct.name, imageUrl: siteProduct.imageUrl } : null, mockups, photos: shown, accessories, hidden, city: cityOf(city) ?? previous?.city ?? null, total: rows[0].total, variants },
     }, { transaction });
     return previous && [...previous.mockups, ...previous.photos].filter((key) => ![...mockups, ...offer.photos].includes(key));
   });

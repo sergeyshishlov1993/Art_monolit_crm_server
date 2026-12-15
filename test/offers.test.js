@@ -193,3 +193,16 @@ test("в заказ записывается, какие варианты про
   assert.equal(made.status, 200);
   assert.deepEqual(made.body.order.variants, [2]);
 });
+
+test("баннер города: из заявки сайта подставляется сам, выбранный виден клиенту, чужое значение не принимаем", async () => {
+  const { id } = await create();
+  assert.equal((await offer("GET", id)).body.city, null);
+  await models.PreOrders.update({ siteLeadAttribution: { city: "zaporizhzhia" } }, { where: { id } });
+  assert.equal((await offer("GET", id)).body.city, "zaporizhzhia");
+
+  const { token, published } = (await offer("PUT", id, { body: { city: "cherkasy" } })).body;
+  assert.equal(published.city, "cherkasy");
+  await offer("PUT", id, { body: {} }); // старая вкладка города не прислала
+  await offer("PUT", id, { body: { city: "<b>" } });
+  assert.equal((await page(token)).body.city, "cherkasy");
+});

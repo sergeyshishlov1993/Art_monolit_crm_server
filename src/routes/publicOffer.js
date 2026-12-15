@@ -23,7 +23,7 @@ router.get("/:token", wrap(async (req, res) => {
     }));
   }
 
-  const { name, product, accessories = [] } = offer.data; // в предложениях, отправленных до появления аксессуаров, их нет
+  const { name, product, accessories = [], city = null } = offer.data; // в предложениях, отправленных до появления аксессуаров, их нет
   const variants = sentVariants(offer.data).map((v) => ({ ...v, mockups: v.mockups.map(fileUrl), photos: v.photos.map(fileUrl) }));
   res.json({
     ...variants[0], // для вкладок со старой версией CRM
@@ -31,6 +31,7 @@ router.get("/:token", wrap(async (req, res) => {
     name,
     product,
     accessories,
+    city,
     number: preOrder.number,
     publishedAt: offer.publishedAt,
     ...(await storeContacts(preOrder.storeAddress)),
