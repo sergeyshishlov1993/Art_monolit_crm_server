@@ -2,7 +2,7 @@ const { Router } = require("express");
 const router = Router();
 
 const { sequelize, models } = require("../models/index");
-const { Warehouse } = models;
+const { Warehouse, Defective } = models;
 const { setDefective } = require("../services/defectiveService");
 const { Op } = require("sequelize");
 const { wrap } = require("../middleware/auth");
@@ -48,6 +48,9 @@ router.put("/update/:id", wrap(async (req, res) => {
     transaction.stockReason = isDefect ? "Правка на складе: брак" : "Правка на складе";
     await item.update(fields, { transaction });
     if (defective !== undefined) await setDefective(item, Number(defective) || 0, transaction);
+    // В записи брака — те же название, размеры и цены, что у камня на складе
+    const { name, length, width, thickness, priceM2, price, weight } = item;
+    await Defective.update({ name, length, width, thickness, priceM2, price, weight }, { where: { warehouseId: item.id }, transaction });
   });
 
   res.status(200).json({ message: "Товар успешно обновлён!", item });
@@ -56,6 +59,7 @@ router.put("/update/:id", wrap(async (req, res) => {
 router.delete("/delete/:id", wrap(async (req, res) => {
   const item = await Warehouse.findByPk(req.params.id);
   if (!item) return res.status(404).json({ message: "Товар не найден" });
+  if (await Defective.count({ where: { warehouseId: item.id } })) return res.status(409).json({ message: "Сначала спишите брак этого камня в разделе «Брак»" });
   await sequelize.transaction((transaction) => {
     transaction.stockReason = "Удалено со склада";
     return item.destroy({ transaction });

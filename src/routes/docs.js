@@ -138,7 +138,7 @@ const ENDPOINTS = [
   { group: "Склад", method: "GET", path: "/warehouse", access: STOCK_READ, query: "search — слова по названию и размерам", about: "Остатки склада.", returns: "{ warehouse }" },
   { group: "Склад", method: "POST", path: "/warehouse/create", access: ["warehouse"], body: "{ item: { name, length, width, thickness, weight, price, earnings, quantity } }", about: "Добавить позицию.", returns: "{ item }" },
   { group: "Склад", method: "PUT", path: "/warehouse/update/:id", access: ["warehouse"], params: "id позиции", body: "{ item } — поля позиции; defective меняет запись брака", about: "Изменить позицию.", returns: "{ item }" },
-  { group: "Склад", method: "DELETE", path: "/warehouse/delete/:id", access: ["warehouse"], params: "id позиции", about: "Удалить позицию.", returns: "{ message }" },
+  { group: "Склад", method: "DELETE", path: "/warehouse/delete/:id", access: ["warehouse"], params: "id позиции", about: "Удалить позицию. 409, если у камня есть несписанный брак.", returns: "{ message }" },
   { group: "Приход", method: "GET", path: "/arrival", access: ["arrival"], query: "search", about: "Приход.", returns: "{ arrival }" },
   { group: "Приход", method: "POST", path: "/arrival/create", access: ["arrival"], body: "{ arrivalData }", about: "Добавить строку прихода.", returns: "{ materials }" },
   { group: "Приход", method: "PUT", path: "/arrival/update/:id", access: ["arrival"], params: "id", body: "{ arrivalData }", about: "Изменить строку.", returns: "{ arrival }" },
@@ -152,7 +152,7 @@ const ENDPOINTS = [
   { group: "Расходники", method: "POST", path: "/materials/create", access: ["materials"], body: "{ materialsData }", about: "Добавить строку.", returns: "{ materials }" },
   { group: "Расходники", method: "PUT", path: "/materials/update/:id", access: ["materials"], params: "id", body: "{ materialsData }", about: "Изменить строку.", returns: "{ material }" },
   { group: "Расходники", method: "DELETE", path: "/materials/delete/:id", access: ["materials"], params: "id", about: "Удалить строку.", returns: "{ message }" },
-  { group: "Расходники", method: "POST", path: "/materials/transfer-to-arrival", access: ["materials"], about: "Перенести всё в приход.", returns: "{ message }" },
+  { group: "Расходники", method: "POST", path: "/materials/transfer-to-arrival", access: ["materials"], about: "Перенести всё в приход; строки, которые уже в приходе, не меняются.", returns: "{ message }" },
   { group: "Расходники", method: "DELETE", path: "/materials/clear", access: ["materials"], about: "Очистить список.", returns: "{ message }" },
 
   // Владелец

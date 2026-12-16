@@ -22,16 +22,20 @@ router.post("/transfer-to-arrival", wrap(async (req, res) => {
   const materials = await Materials.findAll();
   if (!materials.length) return res.status(404).json({ message: "Нет данных для переноса" });
 
-  await sequelize.transaction(async (transaction) => {
+  const added = await sequelize.transaction(async (transaction) => {
+    let count = 0;
     for (const material of materials) {
       const { id, name, length, width, thickness, weight, priceM2, price, quantity, createdAt, updatedAt } = material;
       const arrivalData = { materialId: id, name, length, width, thickness, weight, priceM2, price, quantity, defective: 0, createdAt, updatedAt };
 
-      const [arrival, created] = await Arrival.findOrCreate({ where: { materialId: id }, defaults: arrivalData, transaction });
-      if (!created) await arrival.update(arrivalData, { transaction });
+      // Строку, которая уже в приходе, не трогаем: её могли исправить (приехало меньше, брак)
+      const [, created] = await Arrival.findOrCreate({ where: { materialId: id }, defaults: arrivalData, transaction });
+      if (created) count++;
     }
+    return count;
   });
-  res.status(200).json({ message: "Данные успешно перенесены или обновлены в Arrival" });
+  if (!added) return res.status(409).json({ message: "Все эти материалы уже в приходе" });
+  res.status(200).json({ message: "Данные успешно перенесены в приход" });
 }));
 
 router.put("/update/:id", wrap(async (req, res) => {

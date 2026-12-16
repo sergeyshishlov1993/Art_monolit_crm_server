@@ -54,8 +54,9 @@ test("журнал склада: архив и возврат, ручная пр
     [8, 6, "Правка на складе: брак", true],
   ]);
   assert.deepEqual(added.slice(5), [[6, 11, "Приход", true]]);
+  await call("PUT", `/warehouse/update/${item.id}`, { item: { defective: 0 } }); // камень с браком не удаляется
   await call("DELETE", `/warehouse/delete/${item.id}`);
-  assert.deepEqual((await logs(item.id)).at(-1), [11, 0, "Удалено со склада", true]);
+  assert.deepEqual((await logs(item.id)).at(-1), [13, 0, "Удалено со склада", true]);
 });
 
 test("откат заказа не оставляет записей в журнале", async () => {

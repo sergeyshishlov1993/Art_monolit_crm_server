@@ -89,3 +89,44 @@ test("удаление брака (списание) обнуляет брак �
   assert.equal(item.quantity, 8);
   assert.equal(Number(item.defective), 0);
 });
+
+test("брак: дробные количества без хвостов, правка камня меняет и запись брака", async () => {
+  await post("/warehouse/create", { item: { ...stone, quantity: 10 } });
+  const { id } = await warehouseItem();
+  await put(`/warehouse/update/${id}`, { item: { defective: 2.2 } });
+  const { body } = await put(`/defective/update-quantity/${(await defectiveOf(id)).id}`, { quantity: 0.3 });
+  assert.equal(body.warehouseItem.defective, 0.3);
+  assert.equal(body.warehouseItem.quantity, 9.7);
+
+  await put(`/warehouse/update/${id}`, { item: { name: "Гранит новый", price: 250 } });
+  const record = await defectiveOf(id);
+  assert.equal(record.name, "Гранит новый");
+  assert.equal(Number(record.price), 250);
+});
+
+test("камень с браком со склада не удаляется, после списания — удаляется", async () => {
+  await post("/warehouse/create", { item: { ...stone, quantity: 10 } });
+  const { id } = await warehouseItem();
+  await put(`/warehouse/update/${id}`, { item: { defective: 1 } });
+  assert.equal((await del(`/warehouse/delete/${id}`)).status, 409);
+  await del(`/defective/delete/${(await defectiveOf(id)).id}`);
+  assert.equal((await del(`/warehouse/delete/${id}`)).status, 200);
+});
+
+test("повторный перенос материалов не стирает правку прихода, новые строки добавляет", async () => {
+  await models.Materials.destroy({ where: {} });
+  const add = (name) => post("/materials/create", { materialsData: { ...stone, name, quantity: 7 } });
+  await add("А");
+  await post("/materials/transfer-to-arrival");
+  const [row] = (await get("/arrival")).arrival;
+  await put(`/arrival/update/${row.id}`, { arrivalData: { quantity: 4, defective: 1 } });
+  assert.equal((await post("/materials/transfer-to-arrival")).status, 409);
+
+  await add("Б");
+  assert.equal((await post("/materials/transfer-to-arrival")).status, 200);
+  const rows = (await get("/arrival")).arrival;
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((r) => r.name === "А").quantity, 4);
+  assert.equal(rows.find((r) => r.name === "А").defective, 1);
+  await models.Materials.destroy({ where: {} });
+});
