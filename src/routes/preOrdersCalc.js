@@ -6,6 +6,7 @@ const { PreOrders, PreOrderMaterials, PreOrderServices, PreOrderWorks } =
   models;
 const { Op } = require("sequelize");
 const { kyivDayRange } = require("../utils/kyivDate");
+const { searchWhere } = require("../utils/search");
 const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
@@ -102,9 +103,7 @@ router.get("/", wrap(async (req, res) => {
   if (search) {
     where[Op.or] = [
       ...(/^\d+$/.test(search) ? [{ number: Number(search) }] : []),
-      { phone: { [Op.like]: `%${search}%` } },
-      { first_name: { [Op.like]: `%${search}%` } },
-      { second_name: { [Op.like]: `%${search}%` } },
+      ...searchWhere(PreOrders, search, ["phone", "first_name", "second_name"]),
     ];
   }
 

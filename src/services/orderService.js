@@ -10,6 +10,7 @@ const {
   PreOrders,
   OrderPayment,
 } = models;
+const { searchWhere } = require("../utils/search");
 const {
   handleOrderMaterials,
   reverseMaterialDeficit,
@@ -140,8 +141,7 @@ function orderFilters({ status, startDate, endDate, search, storeAddress, source
   if (status && status !== "all") where.status = status;
   if (source && source !== "all") where.source = source;
   if (search) {
-    where[Op.or] = ["order_number", "phone", "first_name", "second_name"]
-      .map((field) => ({ [field]: { [Op.like]: `%${search}%` } }));
+    where[Op.or] = searchWhere(Orders, search, ["order_number", "phone", "first_name", "second_name"]);
   }
   if (storeAddress && storeAddress !== "Все магазины") where.storeAddress = storeAddress;
   return where;

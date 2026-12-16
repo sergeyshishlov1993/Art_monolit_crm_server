@@ -31,4 +31,4 @@ function diffOrder(before, after) {
     .join("; ");
 }
 
-module.exports = { logOrder, diffOrder };
+module.exports = { logOrder, diffOrder, FIELDS };

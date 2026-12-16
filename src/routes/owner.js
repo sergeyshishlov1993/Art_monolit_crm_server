@@ -11,6 +11,11 @@ const router = express.Router();
 router.use("/settings", require("./settings"));
 router.use("/analytics", require("./analytics"));
 
+// Вход идёт по имени сотрудника, а доступ к заказам — по названию магазина: повторов быть не должно.
+const USER_EXISTS = "Сотрудник с таким именем уже есть";
+const STORE_EXISTS = "Магазин с таким названием уже есть";
+const nameTaken = (Model, name, exceptId = "") => Model.count({ where: { name: name ?? "", id: { [Op.ne]: exceptId } } });
+
 router.get("/users", wrap(async (req, res) => {
   const users = await User.findAll({ include: { model: Role, include: { model: Permission } } });
 
@@ -31,6 +36,7 @@ router.get("/users", wrap(async (req, res) => {
 
 router.post("/create-user", wrap(async (req, res) => {
   const { name, password, roleId, address } = req.body;
+  if (await nameTaken(User, name)) return res.status(409).json({ message: USER_EXISTS });
   const hashedPassword = await bcrypt.hash(password, 10);
 
   // Роль проверяем до записи: без неё пользователь не создаётся.
@@ -52,6 +58,8 @@ router.put("/update-user/:id", wrap(async (req, res) => {
 
   const user = await User.findByPk(req.params.id);
   if (!user) return res.status(404).json({ error: "User not found" });
+
+  if (name && name !== user.name && (await nameTaken(User, name, user.id))) return res.status(409).json({ message: USER_EXISTS });
 
   if (name) user.name = name;
   if (address) user.address = address;
@@ -145,6 +153,7 @@ router.get("/stores", wrap(async (req, res) => {
 const storePhone = (value) => String(value ?? "").trim().slice(0, 40) || null;
 
 router.post("/create-store", wrap(async (req, res) => {
+  if (await nameTaken(Stores, req.body.name)) return res.status(409).json({ message: STORE_EXISTS });
   const stores = await Stores.create({ name: req.body.name, phone: storePhone(req.body.phone) });
   res.status(201).json({ message: "new Store created successfully", stores });
 }));
@@ -152,9 +161,20 @@ router.post("/create-store", wrap(async (req, res) => {
 router.put("/update-store/:id", wrap(async (req, res) => {
   const store = await Stores.findByPk(req.params.id);
   if (!store) return res.status(404).json({ error: "Store not found" });
-  if (req.body.name) store.name = req.body.name;
-  if (req.body.phone !== undefined) store.phone = storePhone(req.body.phone);
-  await store.save();
+  const { name: oldName } = store;
+  const name = req.body.name || oldName;
+  if (name !== oldName && (await nameTaken(Stores, name, store.id))) return res.status(409).json({ message: STORE_EXISTS });
+
+  await sequelize.transaction(async (transaction) => {
+    await store.update({ name, ...(req.body.phone !== undefined && { phone: storePhone(req.body.phone) }) }, { transaction });
+    if (name === oldName) return;
+    // Сотрудники, заказы, просчёты и план продаж связаны с магазином его названием
+    const options = { transaction, silent: true };
+    await User.update({ address: name }, { where: { address: oldName }, ...options });
+    await models.Orders.update({ storeAddress: name }, { where: { storeAddress: oldName }, ...options });
+    await models.PreOrders.update({ storeAddress: name }, { where: { storeAddress: oldName }, ...options });
+    await models.SalesPlan.update({ targetKey: name }, { where: { kind: "store", targetKey: oldName }, ...options });
+  });
   res.status(200).json({ message: "Store updated successfully", store });
 }));
 

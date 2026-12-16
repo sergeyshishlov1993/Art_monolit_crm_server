@@ -9,6 +9,7 @@ const { authenticate, can, ownerOnly, wrap } = require("./middleware/auth");
 const { blockBanned, strike, loadBans } = require("./middleware/ipBan");
 const { Op } = require("sequelize");
 const { models } = require("./models");
+const { clientError } = require("./utils/clientError");
 
 const app = express();
 // IP клиента из X-Forwarded-For — только если запрос пришёл от прокси на этой же машине (nginx).
@@ -73,8 +74,9 @@ app.use((req, res) => {
 });
 // Детали ошибки — только в лог, клиенту не отдаём.
 app.use((err, req, res, next) => {
-  // Неверные данные (например, не число в денежном поле) — ошибка клиента, а не сервера
-  if (err.name === "SequelizeValidationError") return res.status(400).json({ message: err.errors.map((e) => e.message).join("; ") });
+  // Неверные данные (не число в денежном поле, слишком длинный текст) — ошибка клиента, а не сервера
+  const message = clientError(err);
+  if (message) return res.status(400).json({ message });
   console.error(err);
   // Журнал ошибок хранит 30 дней: старые записи удаляются при каждой новой.
   const log = {

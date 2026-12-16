@@ -113,6 +113,9 @@ router.put("/update/:id", upload.array("photos"), wrap(async (req, res) => {
 
 router.put("/change-status-order", wrap(async (req, res) => {
   const { orderId, statuses, name } = req.body;
+  if (orderId && Array.isArray(statuses) && !statuses.length) {
+    return res.status(400).json({ message: "У заказа должен остаться хотя бы один статус" });
+  }
   if (!orderId || !isValidStatuses(statuses)) {
     return res.status(400).json({ message: "orderId и statuses (массив известных статусов) обязательны" });
   }

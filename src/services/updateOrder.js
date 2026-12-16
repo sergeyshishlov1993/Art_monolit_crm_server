@@ -5,6 +5,7 @@ const { handleOrderMaterials } = require("../services/materialService");
 const { sendOrderUpdateMessage } = require("../services/notificationService");
 const { orderTotals } = require("../utils/orderTotals");
 const { syncPaid } = require("./payments");
+const { clientError } = require("../utils/clientError");
 const {
   handleOrderDeads,
   handleOrderServices,
@@ -89,8 +90,7 @@ async function updateOrder(
     console.error("❌ Помилка при оновленні замовлення:", error);
     await transaction.rollback();
     // Файлы не трогаем: сохранённые фото остаются целы, новые загрузки нужны для повторного сохранения.
-    if (error.name === "SequelizeValidationError") return { success: false, error: error.errors.map((e) => e.message).join("; ") };
-    return { success: false, error: "Помилка при оновленні замовлення" };
+    return { success: false, error: clientError(error) ?? "Не удалось сохранить заказ" };
   }
 
   // Файлы удаляем только после коммита: откат БД не должен терять фото.
