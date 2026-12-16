@@ -12,6 +12,8 @@ const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
 const offers = require("../services/offers");
 const { variantOf, variantList } = require("../utils/variants");
+// Своим запросом каждая: при общем JOIN строки таблиц перемножаются
+const PARTS = [PreOrderMaterials, PreOrderWorks, PreOrderServices].map((model) => ({ model, separate: true }));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function siteLead(id) {
@@ -128,7 +130,7 @@ router.get("/", wrap(async (req, res) => {
 
   const orders = await PreOrders.findAll({
     where,
-    include: [PreOrderMaterials, PreOrderWorks, PreOrderServices],
+    include: PARTS,
     order: [["createdAt", "DESC"]],
     limit,
     offset,
@@ -226,7 +228,7 @@ router.get("/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const order = await PreOrders.findOne({
     where: { id },
-    include: [PreOrderMaterials, PreOrderWorks, PreOrderServices],
+    include: PARTS,
   });
   if (!inStore(req, order)) return notFound(res);
   res.status(200).json({ message: `Успешно (Просчет, ${id})`, order });

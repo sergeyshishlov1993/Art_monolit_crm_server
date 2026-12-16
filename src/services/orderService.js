@@ -147,6 +147,9 @@ function orderFilters({ status, startDate, endDate, search, storeAddress, source
   return where;
 }
 
+// Каждая таблица — своим запросом: при общем JOIN строки таблиц перемножаются, и большой заказ вешает сервер.
+const ORDER_PARTS = [OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks].map((model) => ({ model, separate: true }));
+
 async function getOrders(query) {
   const { page = 1, per_page = 10 } = query;
   const where = orderFilters(query);
@@ -157,7 +160,7 @@ async function getOrders(query) {
   const totalOrders = await Orders.count({ where });
   const orders = await Orders.findAll({
     where,
-    include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks ],
+    include: ORDER_PARTS,
     order: query.archived === "true" ? [["archivedAt", "DESC"], ["createdAt", "DESC"]] : [["createdAt", "DESC"]],
     limit,
     offset,
@@ -176,8 +179,7 @@ async function getOrderById(orderId) {
   try {
     return await Orders.findOne({
       where: { id: orderId },
-      include: [ OrderMaterials, OrderWorks, OrderServices, OrderStatuses, OrderDeads, OrderPhotoLinks, OrderPayment ],
-      order: [[OrderPayment, "paidAt", "ASC"]],
+      include: [...ORDER_PARTS, { model: OrderPayment, separate: true, order: [["paidAt", "ASC"]] }],
     });
   } catch (error) {
     throw error;
