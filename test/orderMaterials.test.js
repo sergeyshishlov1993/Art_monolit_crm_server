@@ -170,3 +170,96 @@ test("пришло меньше, чем заказано вручную — в �
 
   assert.deepEqual(await rowsOf("Гранит вручную"), [3]);
 });
+
+const own = (quantity, name = "Плитка под заказ") => ({ name, quantity, price: "70", isCreatedMenedger: true });
+const cancelOrder = (id) => api.request("PUT", "/orders/change-status-order", { token, body: { orderId: id, statuses: ["cancelled"], name: "Тест" } });
+const accept = () => api.request("POST", "/arrival/transfer-to-warehouse", { token });
+// Всё про свой материал: в «Материалах», в «Приходе», на складе, ещё не приехало по заказам
+const where = async (name = "Плитка под заказ") => {
+  const sum = async (model) => (await models[model].findAll({ where: { name } })).reduce((s, r) => s + r.quantity, 0);
+  const rows = await models.OrderMaterials.findAll({ where: { name }, include: { model: models.Orders, required: true }, order: [[models.Orders, "order_number", "ASC"]] });
+  return { ordered: await sum("Materials"), arrival: await sum("Arrival"), stock: await sum("Warehouse"), waiting: rows.map((r) => r.deficit) };
+};
+
+test("свой материал после прихода остаётся за заказом, на склад идёт только лишнее", async () => {
+  await createOrder([own(2)]);
+  await createOrder([own(3)]);
+  await api.request("POST", "/materials/transfer-to-arrival", { token });
+  await models.Arrival.update({ quantity: 4 }, { where: {} });
+  await accept();
+  assert.deepEqual(await where(), { ordered: 1, arrival: 0, stock: 0, waiting: [0, 1] });
+  assert.equal(await models.Warehouse.count({ where: { name: "Плитка под заказ" } }), 0);
+
+  await api.request("POST", "/materials/transfer-to-arrival", { token });
+  await models.Arrival.update({ quantity: 3 }, { where: {} });
+  await accept();
+  assert.deepEqual(await where(), { ordered: 0, arrival: 0, stock: 2, waiting: [0, 0] });
+});
+
+test("правка заказа после прихода не заказывает материал заново; лишнее — в приход", async () => {
+  const order = await createOrder([own(3)]);
+  await toWarehouse();
+  await updateOrder(order.id, [own(3)]);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 0, stock: 0, waiting: [0] });
+  await updateOrder(order.id, [own(5)]);
+  assert.deepEqual(await where(), { ordered: 2, arrival: 0, stock: 0, waiting: [2] });
+  await updateOrder(order.id, [own(1)]);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 2, stock: 0, waiting: [0] });
+  await updateOrder(order.id, []);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 3, stock: 0, waiting: [] });
+  await accept();
+  assert.equal((await where()).stock, 3);
+});
+
+test("правка заказа не теряет размеры и строку, поправленные в «Материалах»", async () => {
+  const order = await createOrder([own(2)]);
+  const row = await customMaterial("Плитка под заказ");
+  await row.update({ length: "60", name: "Плитка 60" });
+  await updateOrder(order.id, [own(3)]);
+  await row.reload();
+  assert.deepEqual([row.quantity, row.length, await models.Materials.count()], [3, "60", 1]);
+  await cancelOrder(order.id);
+  assert.equal(await models.Materials.count(), 0);
+});
+
+test("отмена: не приехавшее уходит из «Материалов», приехавшее — в «Приход» с пометкой", async () => {
+  const order = await createOrder([own(5)]);
+  await api.request("POST", "/materials/transfer-to-arrival", { token });
+  await models.Arrival.update({ quantity: 2 }, { where: {} });
+  await accept();
+  await cancelOrder(order.id);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 2, stock: 0, waiting: [3] });
+  assert.equal((await models.Arrival.findOne()).note, `Из отменённого заказа №${order.order_number.toUpperCase()}`);
+  await accept();
+  assert.equal((await where()).stock, 2);
+});
+
+test("архив отдаёт приехавшее в «Приход», возврат из архива забирает его обратно", async () => {
+  const order = await createOrder([own(2)]);
+  await toWarehouse();
+  await archiveOrder(order.id);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 2, stock: 0, waiting: [0] });
+  await restoreOrder(order.id);
+  assert.deepEqual(await where(), { ordered: 0, arrival: 0, stock: 0, waiting: [0] });
+
+  // Камень уже внесли на склад — при возврате заказывается заново
+  await archiveOrder(order.id);
+  await accept();
+  await restoreOrder(order.id);
+  assert.deepEqual(await where(), { ordered: 2, arrival: 0, stock: 2, waiting: [2] });
+});
+
+test("миграция связывает старые заказы со строками «Материалов»", async () => {
+  const migration = require("../migrations/20261227000000-order-own-materials");
+  const { sequelize } = models.Orders;
+  await createOrder([own(1, "Приехало")]);
+  await createOrder([own(2)]);
+  await models.Materials.destroy({ where: { name: "Приехало" } });
+  await models.Materials.update({ length: "60" }, { where: {} });
+  const qi = sequelize.getQueryInterface();
+  await migration.down(qi, sequelize.constructor);
+  await migration.up(qi, sequelize.constructor);
+  assert.deepEqual((await where()).waiting, [2]);
+  assert.deepEqual((await where("Приехало")).waiting, [0]);
+  assert.equal((await models.OrderMaterials.findOne({ where: { name: "Плитка под заказ" } })).materialId, (await customMaterial("Плитка под заказ")).id);
+});

@@ -143,7 +143,7 @@ const ENDPOINTS = [
   { group: "Приход", method: "POST", path: "/arrival/create", access: ["arrival"], body: "{ arrivalData }", about: "Добавить строку прихода.", returns: "{ materials }" },
   { group: "Приход", method: "PUT", path: "/arrival/update/:id", access: ["arrival"], params: "id", body: "{ arrivalData }", about: "Изменить строку.", returns: "{ arrival }" },
   { group: "Приход", method: "DELETE", path: "/arrival/delete/:id", access: ["arrival"], params: "id", about: "Удалить строку.", returns: "{ message }" },
-  { group: "Приход", method: "POST", path: "/arrival/transfer-to-warehouse", access: ["arrival"], about: "Весь приход — на склад (к той же позиции или новой), приход очищается.", returns: "{ message }" },
+  { group: "Приход", method: "POST", path: "/arrival/transfer-to-warehouse", access: ["arrival"], about: "Весь приход — на склад (к той же позиции или новой), приход очищается. Материал под заказ остаётся за заказом, на склад идёт только лишнее.", returns: "{ message }" },
   { group: "Приход", method: "DELETE", path: "/arrival/clear", access: ["arrival"], about: "Очистить приход.", returns: "{ message }" },
   { group: "Брак", method: "GET", path: "/defective", access: ["defective"], query: "search", about: "Брак.", returns: "{ defective }" },
   { group: "Брак", method: "PUT", path: "/defective/update-quantity/:id", access: ["defective"], params: "id записи брака", body: "{ quantity }", about: "Количество брака; склад пересчитывается.", returns: "{ warehouseItem }" },

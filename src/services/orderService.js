@@ -209,9 +209,9 @@ async function setOrderArchived(id, archived, storeAddress) {
       if (archived) {
         await returnMaterialsToWarehouse(materials, transaction);
         await reverseMaterialDeficit(materials, transaction);
-        await reverseCustomMaterial(materials, transaction);
+        await reverseCustomMaterial(materials, `Из архивного заказа №${order.order_number.toUpperCase()}`, transaction);
       } else {
-        await handleOrderMaterials(materials, id, transaction, true);
+        await handleOrderMaterials(materials, id, transaction, { restoring: true });
       }
     }
     return order.update({ archivedAt: archived ? new Date() : null }, { transaction });

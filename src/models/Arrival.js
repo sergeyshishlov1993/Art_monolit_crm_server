@@ -19,6 +19,7 @@ module.exports = (sequelize) => {
     weight: Sequelize.STRING,
     quantity: Sequelize.FLOAT,
     defective: Sequelize.FLOAT,
+    note: Sequelize.STRING, // откуда строка: камень из отменённого, архивного или изменённого заказа
 
     createdAt: {
       type: Sequelize.DATE,

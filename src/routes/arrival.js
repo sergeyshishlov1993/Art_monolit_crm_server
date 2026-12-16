@@ -19,12 +19,12 @@ router.post("/create", wrap(async (req, res) => {
   res.status(200).json({ message: "Успешно добавленно", materials });
 }));
 
-// Приход сначала закрывает дефицит заказов по этому камню — от старых заказов к новым, кроме завершённых
-// и отменённых. Возвращает остаток для общего склада.
-async function coverOrderDeficits(warehouseId, quantity, transaction) {
+// Приход сначала закрывает дефицит заказов: нехватку со склада (warehouseId) или свой материал заказа (materialId).
+// От старых заказов к новым, кроме завершённых и отменённых. Возвращает остаток для общего склада.
+async function coverOrderDeficits(stone, quantity, transaction) {
   let available = quantity;
   const short = await OrderMaterials.findAll({
-    where: { warehouseId, deficit: { [Op.gt]: 0 } },
+    where: { ...stone, deficit: { [Op.gt]: 0 } },
     include: { model: Orders, required: true, where: { archivedAt: null, [Op.or]: [{ status: null }, { status: { [Op.notIn]: ["completed", "cancelled"] } }] } },
     // При равном времени (старые заказы хранят время до секунды) — по числу в номере заказа: «te-9» раньше «te-10».
     order: [[Orders, "createdAt", "ASC"], [sequelize.literal("CAST(SUBSTRING_INDEX(`Order`.`order_number`, '-', -1) AS UNSIGNED)"), "ASC"]],
@@ -56,7 +56,11 @@ router.post("/transfer-to-warehouse", wrap(async (req, res) => {
 
     for (const arrival of arrivals) {
       const { name, length, width, thickness, weight, priceM2, price } = arrival;
-      const quantity = arrival.quantity ?? 0;
+      const arrived = arrival.quantity ?? 0;
+      await reduceMaterialOrder(arrival.materialId, arrived, transaction);
+      // Материал под заказ остаётся за заказом: на склад идёт только лишнее.
+      const quantity = await coverOrderDeficits({ materialId: arrival.materialId }, arrived, transaction);
+      if (arrived > 0 && !quantity && !(arrival.defective > 0)) continue;
       // Сначала по id (материал, заказанный под дефицит склада), иначе — тот же камень по названию, размерам и цене.
       const lock = transaction.LOCK.UPDATE;
       const warehouseItem =
@@ -64,8 +68,7 @@ router.post("/transfer-to-warehouse", wrap(async (req, res) => {
         (await Warehouse.findOne({ where: { name, length, width, thickness, priceM2, price }, transaction, lock })) ||
         Warehouse.build({ id: arrival.materialId, name, length, width, thickness, weight, priceM2, price, quantity: 0 });
 
-      const available = await coverOrderDeficits(warehouseItem.id, quantity, transaction);
-      await reduceMaterialOrder(arrival.materialId, quantity, transaction);
+      const available = await coverOrderDeficits({ warehouseId: warehouseItem.id }, quantity, transaction);
       // У ручного прихода свой id. Закрытый им дефицит уменьшает закупку по id склада.
       if (arrival.materialId !== warehouseItem.id) {
         await reduceMaterialOrder(warehouseItem.id, quantity - available, transaction);

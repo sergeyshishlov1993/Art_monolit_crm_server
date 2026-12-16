@@ -76,10 +76,10 @@ async function updateOrder(
     await order.update({ ...fields, ...orderTotals(orderData, orderMaterials, orderServices, orderWorks) }, { transaction });
     transaction.stockReason = `Заказ №${order.order_number.toUpperCase()}: правка`;
     await syncPaid(order, transaction);
-    await deleteRelatedData(id, transaction);
+    const previous = await deleteRelatedData(id, transaction);
 
     await handleOrderDeads(orderDeads, id, transaction);
-    await handleOrderMaterials(orderMaterials, id, transaction);
+    await handleOrderMaterials(orderMaterials, id, transaction, { previous, note: `Убрано из заказа №${order.order_number.toUpperCase()}` });
     await handleOrderWorks(orderWorks, id, transaction);
     await handleOrderServices(orderServices, id, transaction);
     if (rowsPhotos) removedPhotos = await savePhotos(id, rowsPhotos, transaction);

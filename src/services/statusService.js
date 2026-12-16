@@ -43,7 +43,7 @@ async function updateOrderStatus(orderId, statuses, name) {
       const materials = await OrderMaterials.findAll({ where: { parentId: orderId }, transaction });
       await returnMaterialsToWarehouse(materials, transaction);
       await reverseMaterialDeficit(materials, transaction);
-      await reverseCustomMaterial(materials, transaction);
+      await reverseCustomMaterial(materials, `Из отменённого заказа №${order.order_number.toUpperCase()}`, transaction);
     }
     await OrderStatuses.update(updateData, { where: { parentId: orderId }, transaction });
     const changed = mainStatus !== order.status;
