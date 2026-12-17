@@ -27,6 +27,11 @@ module.exports = (sequelize) => {
     comment: Sequelize.TEXT,
     name: Sequelize.STRING,
     address: Sequelize.STRING,
+    // место захоронения для наряда в цех, всё необязательное
+    burialCemetery: Sequelize.STRING,
+    burialSection: Sequelize.STRING,
+    burialRow: Sequelize.STRING,
+    burialPlot: Sequelize.STRING,
     prepayment: money("prepayment"),
     pay: money("pay"),
     totalPrice: money("totalPrice"),

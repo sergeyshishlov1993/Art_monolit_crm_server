@@ -11,7 +11,7 @@ const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
 const offers = require("../services/offers");
-const { variantOf, variantList } = require("../utils/variants");
+const { variantOf, variantList, variantNames } = require("../utils/variants");
 // Своим запросом каждая: при общем JOIN строки таблиц перемножаются
 const PARTS = [PreOrderMaterials, PreOrderWorks, PreOrderServices].map((model) => ({ model, separate: true }));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -254,6 +254,7 @@ router.post("/create-preorder", wrap(async (req, res) => {
     preOrder = await sequelize.transaction(async (transaction) => {
       const { number, ...fields } = preOrderData; // номер ставит БД
       fields.variants = variantList(fields.variants);
+      fields.variantNames = variantNames(fields.variantNames, fields.variants);
       const created = await PreOrders.create(fields, { transaction });
       await created.reload({ transaction });
       await handlePreOrderItems(preOrderMaterials, created.id, transaction, PreOrderMaterials);
@@ -291,7 +292,8 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   await sequelize.transaction(async (transaction) => {
     // Старая вкладка вариантов не присылает — остаются прежние.
     const variants = variantList(preOrderData.variants) ?? preOrder.variants;
-    await preOrder.update({ ...preOrderData, variants }, { transaction });
+    const names = variantNames("variantNames" in preOrderData ? preOrderData.variantNames : preOrder.variantNames, variants);
+    await preOrder.update({ ...preOrderData, variants, variantNames: names }, { transaction });
     await PreOrderMaterials.destroy({ where: { parentId: id }, transaction });
     await PreOrderServices.destroy({ where: { parentId: id }, transaction });
     await PreOrderWorks.destroy({ where: { parentId: id }, transaction });

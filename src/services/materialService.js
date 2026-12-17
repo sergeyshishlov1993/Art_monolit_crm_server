@@ -184,6 +184,7 @@ async function handleOrderMaterials(orderMaterials, parentId, transaction, { res
 }
 
 module.exports = {
+  LOW_STOCK,
   handleOrderMaterials,
   createMissingMaterial,
   returnMaterialsToWarehouse,

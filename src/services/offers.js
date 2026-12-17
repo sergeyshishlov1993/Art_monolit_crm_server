@@ -27,6 +27,7 @@ async function offerVariants(preOrder) {
     const priced = own(materials).map((m) => ({ ...m, quantity: m.quantity ?? 1 }));
     return {
       variant,
+      name: preOrder.variantNames?.[variant] ?? null, // в предложениях, отправленных до появления названий, его нет
       materials: priced.map(({ name, price, quantity }) => ({ name, price: Number(price), quantity, sum: round2(Number(price) * quantity) })),
       works: own(works).map(({ name, price, parentTitle }) => ({ name: [parentTitle, name].filter(Boolean).join(": "), sum: Number(price) })),
       services: own(services).map(({ name, price }) => ({ name, sum: Number(price) })),
@@ -47,8 +48,8 @@ async function offerState(preOrder) {
     photos: (offer?.photos ?? []).map((key) => ({ key, url: fileUrl(key), variant: variantOf(offer.photoVariants?.[key]) })),
     accessories: offer?.accessories ?? [],
     product: preOrder.siteLeadAttribution?.product ?? null,
-    variants: variants.map(({ variant, total }) => ({ variant, total })), // суммы просчёта сейчас
-    publishedVariants: sent?.map(({ variant, total }) => ({ variant, total })) ?? null, // суммы, которые видит клиент
+    variants: variants.map(({ variant, name, total }) => ({ variant, name, total })), // суммы просчёта сейчас
+    publishedVariants: sent?.map(({ variant, name = null, total }) => ({ variant, name, total })) ?? null, // суммы, которые видит клиент
     total: variants[0].total, // для вкладок со старой версией CRM
     publishedTotal: offer?.data?.total ?? null,
     // что сейчас видит клиент: форма сравнивает с отмеченным

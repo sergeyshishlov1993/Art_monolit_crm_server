@@ -147,15 +147,16 @@ test("варианты: у каждого свои строки, итог и к�
     preOrderWorks: [{ name: "Портрет", price: 50, variant: 3 }],
     preOrderServices: [],
   };
-  const { id } = (await api.request("POST", "/pre-orders/create-preorder", { token: west, body: { preOrderData: { name: "Группа", isDraft: true, variants: [1, 2, 3, "x", 3] }, ...rows } })).body.preOrder;
+  const { id } = (await api.request("POST", "/pre-orders/create-preorder", { token: west, body: { preOrderData: { name: "Группа", isDraft: true, variants: [1, 2, 3, "x", 3], variantNames: { 1: " С установкой ", 2: "", 7: "чужой" } }, ...rows } })).body.preOrder;
   const [photo1, photo3, mockup3, draftPhoto] = [key(), key(), key(), key()];
   await offer("POST", id, { path: "/photos", body: { key: photo1 } }); // без номера — первый вариант
   const added = (await offer("POST", id, { path: "/photos", body: { key: photo3, variant: 3 } })).body;
   assert.deepEqual(added.photos.map((p) => p.variant), [1, 3]);
   const sent = (await offer("PUT", id, { body: { mockups: [mockup3], mockupVariants: { [mockup3]: 3 }, photos: [photo1, photo3] } })).body;
-  assert.deepEqual(sent.variants, [{ variant: 1, total: 200 }, { variant: 2, total: 0 }, { variant: 3, total: 350 }]);
+  assert.deepEqual(sent.variants, [{ variant: 1, name: "С установкой", total: 200 }, { variant: 2, name: null, total: 0 }, { variant: 3, name: null, total: 350 }]);
 
   const { variants } = (await page(sent.token)).body;
+  assert.deepEqual(variants.map((v) => v.name), ["С установкой", null]);
   assert.deepEqual(variants.map((v) => [v.variant, v.total, v.materials.length, v.works.length, v.mockups.length, v.photos.length]), [[1, 200, 1, 0, 0, 1], [3, 350, 1, 1, 1, 1]]);
   assert.ok(variants[1].photos[0].endsWith(photo3) && variants[1].mockups[0].endsWith(mockup3));
 

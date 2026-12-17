@@ -30,6 +30,7 @@ module.exports = (sequelize) => {
     siteLeadId: { type: Sequelize.UUID, allowNull: true, unique: true },
     siteLeadAttribution: Sequelize.JSON,
     variants: Sequelize.JSON, // номера вариантов по порядку; null — один
+    variantNames: Sequelize.JSON, // названия вариантов { номер: название }; null — без названий
     createdAt: {
       type: Sequelize.DATE,
       allowNull: false,

@@ -8,4 +8,8 @@ const DAY = 24 * 60 * 60 * 1000;
 
 const kyivDayRange = (startDate, endDate) => [kyivMidnight(startDate), new Date(kyivMidnight(endDate).getTime() + DAY - 1)];
 
-module.exports = { kyivDayRange };
+// «Сегодня» по Киеву, ГГГГ-ММ-ДД; plus — через сколько дней.
+const kyivToday = (plus = 0, now = new Date()) =>
+  new Date(Date.parse(now.toLocaleDateString("sv-SE", { timeZone: "Europe/Kyiv" })) + plus * DAY).toISOString().slice(0, 10);
+
+module.exports = { kyivDayRange, kyivToday };

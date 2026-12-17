@@ -1,7 +1,7 @@
 const express = require("express");
 const { wrap } = require("../middleware/auth");
 const { checkBotToken, parseChatIds } = require("../middleware/bots");
-const { getSetting, saveSettings, rejectReasons, DEFAULT_REJECT_REASONS } = require("../services/settings");
+const { getSetting, saveSettings, COMPANY, company, rejectReasons, DEFAULT_REJECT_REASONS } = require("../services/settings");
 const { stuckDays } = require("../services/stuckOrders");
 const { BASE_PROMPT } = require("../services/visualize");
 
@@ -22,12 +22,13 @@ router.get("/", wrap(async (req, res) => {
     rejectReasons: rejectReasons(),
     clientPhone: getSetting("client.phone"),
     clientSite: getSetting("client.site"),
+    company: company(),
   });
 }));
 
 // Передаются только меняемые поля. Токен: новый — проверяем в Telegram; пустая строка — убрать из CRM.
 router.put("/", wrap(async (req, res) => {
-  const { tokens = {}, allowedChatIds, masterPrompt, stuckDays: days, rejectReasons: reasons, clientPhone, clientSite } = req.body ?? {};
+  const { tokens = {}, allowedChatIds, masterPrompt, stuckDays: days, rejectReasons: reasons, clientPhone, clientSite, company: requisites = {} } = req.body ?? {};
   const values = {};
 
   for (const name of BOTS) {
@@ -66,6 +67,16 @@ router.put("/", wrap(async (req, res) => {
     const site = String(clientSite).trim();
     if (site && !/^https?:\/\/[^\s]+$/.test(site)) return res.status(400).json({ message: "Сайт — адрес вида https://…" });
     values["client.site"] = site.slice(0, 200);
+  }
+
+  for (const key of COMPANY) {
+    if (requisites[key] === undefined) continue;
+    values[`company.${key}`] = String(requisites[key]).trim().slice(0, 200);
+  }
+  if (values["company.iban"]) {
+    const iban = values["company.iban"].replace(/\s/g, "").toUpperCase();
+    if (!/^UA\d{27}$/.test(iban)) return res.status(400).json({ message: "IBAN: UA и 27 цифр" });
+    values["company.iban"] = iban;
   }
 
   await saveSettings(values);

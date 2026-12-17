@@ -33,6 +33,13 @@ module.exports = (sequelize) => {
         type: Sequelize.STRING,
         allowNull: false,
       },
+      epitaph: {
+        type: Sequelize.TEXT,
+        // Пустую не отдаём: вкладка со старой версией CRM не сохраняет строку с пустым полем
+        get() {
+          return this.getDataValue("epitaph") || undefined;
+        },
+      },
     },
     {
       timestamps: true,

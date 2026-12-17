@@ -21,6 +21,10 @@ const rejectReasons = () => {
   return list.length ? list : DEFAULT_REJECT_REASONS;
 };
 
+// Реквизиты для счёта и акта; не заполнено — пустая строка.
+const COMPANY = ["name", "code", "iban", "bank", "tax"];
+const company = () => Object.fromEntries(COMPANY.map((key) => [key, getSetting(`company.${key}`)]));
+
 async function loadSettings() {
   for (const { key, value } of await models.Setting.findAll()) cache.set(key, value);
 }
@@ -50,4 +54,4 @@ function applySettings() {
   configureClientBot(getSetting("telegram.client"));
 }
 
-module.exports = { getSetting, setSetting, rejectReasons, DEFAULT_REJECT_REASONS, loadSettings, saveSettings, applySettings };
+module.exports = { getSetting, setSetting, COMPANY, company, rejectReasons, DEFAULT_REJECT_REASONS, loadSettings, saveSettings, applySettings };

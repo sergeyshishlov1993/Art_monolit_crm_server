@@ -18,6 +18,7 @@ const { models } = require("../models");
 const { wrap, hasPermission, storeOf } = require("../middleware/auth");
 const { normalizeOrderMaterials } = require("../utils/orderTotals");
 const { paymentState, addPayment, deletePayment } = require("../services/payments");
+const { company } = require("../services/settings");
 const { randomBytes } = require("crypto");
 const { logOrder, diffOrder } = require("../services/orderLog");
 const { notifyStore, safe } = require("../services/notifications");
@@ -46,6 +47,9 @@ router.get("/", wrap(async (req, res) => {
 router.get("/calc-orders", wrap(async (req, res) => {
   res.json(await getOrdersWithTotal({ ...req.query, storeAddress: scoped(req) ?? req.query.storeAddress }));
 }));
+
+// Реквизиты компании для счёта и акта.
+router.get("/company", (req, res) => res.json(company()));
 
 router.get("/installations", wrap(async (req, res) => {
   const { from, to } = req.query;

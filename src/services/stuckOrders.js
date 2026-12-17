@@ -42,10 +42,18 @@ async function notifyStuck() {
   return fresh.length;
 }
 
+const dueCallbacks = (now) => ({ callbackAt: { [Op.lte]: now }, isDraft: true });
+// Обещанный срок прошёл. На «Установке» памятник уже готов.
+const overdueReady = (today) => ({
+  archivedAt: null,
+  status: { [Op.notIn]: ["installation", "completed", "cancelled"] },
+  readyDate: { [Op.lt]: today },
+});
+
 // «Перезвонить» по просчёту: пришло время — колокольчик тому, кто поставил (старые записи — автору просчёта), один раз.
 async function remindCallbacks(now = new Date()) {
   const due = await models.PreOrders.findAll({
-    where: { callbackAt: { [Op.lte]: now }, callbackNotifiedAt: null, isDraft: true },
+    where: { ...dueCallbacks(now), callbackNotifiedAt: null },
   });
   for (const p of due) {
     const who = [p.first_name, p.second_name, p.phone].filter(Boolean).join(" ");
@@ -83,12 +91,9 @@ async function remindDates(now = new Date()) {
     await o.update({ installNotifiedFor: key(o) });
   }
 
-  // На «Установке» памятник уже готов.
   const overdue = await models.Orders.findAll({
     where: {
-      archivedAt: null,
-      status: { [Op.notIn]: ["installation", "completed", "cancelled"] },
-      readyDate: { [Op.lt]: today },
+      ...overdueReady(today),
       readyNotifiedFor: { [Op.or]: [null, { [Op.ne]: col("readyDate") }] },
     },
   });
@@ -128,4 +133,4 @@ function startStuckDigest() {
   setInterval(stuck, 5 * 60 * 1000).unref();
 }
 
-module.exports = { findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks, remindDates };
+module.exports = { dueCallbacks, overdueReady, findStuckOrders, sendStuckDigest, startStuckDigest, stuckDays, notifyStuck, remindCallbacks, remindDates };

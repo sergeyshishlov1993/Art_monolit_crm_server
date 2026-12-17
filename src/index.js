@@ -31,6 +31,8 @@ app.use("/auth", require("./routes/auth"));
 // Страница клиента по ссылке — без входа.
 app.use("/public/orders", require("./routes/publicOrder"));
 app.use("/public/offers", require("./routes/publicOffer"));
+// Главная: сводка по правам сотрудника.
+app.use("/home", authenticate, can("orders", "can_write_orders", "calculation", "materials", "warehouse", "arrival", "defective"), require("./routes/home"));
 // Колокольчик — у каждого свой, прав не нужно.
 app.use("/notifications", authenticate, require("./routes/notifications"));
 app.use("/arrival", authenticate, can("arrival"), require("./routes/arrival"));
