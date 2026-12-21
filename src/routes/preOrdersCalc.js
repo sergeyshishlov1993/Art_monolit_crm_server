@@ -11,6 +11,7 @@ const { wrap, storeOf, can } = require("../middleware/auth");
 const { rejectReasons } = require("../services/settings");
 const { siteApi } = require("../services/siteApi");
 const offers = require("../services/offers");
+const { fileUrl } = require("../s3Config");
 const { variantOf, variantList, variantNames } = require("../utils/variants");
 // Своим запросом каждая: при общем JOIN строки таблиц перемножаются
 const PARTS = [PreOrderMaterials, PreOrderWorks, PreOrderServices].map((model) => ({ model, separate: true }));
@@ -62,6 +63,15 @@ async function siteLead(id) {
     clearTimeout(timer);
   }
 }
+
+// Памятник просчёта: с сайта или загруженный в CRM. null — не выбран, undefined — прислали не то.
+const productOf = (p) => {
+  if (p == null) return null;
+  const { id, name, imageUrl } = p;
+  if (![id, name, imageUrl].every((v) => typeof v === "string" && v.length <= 500)) return undefined;
+  return id && (imageUrl.startsWith("https://") || imageUrl.startsWith(fileUrl("mockups/resources/"))) ? { id, name, imageUrl } : undefined;
+};
+const badProduct = (res) => res.status(400).json({ message: "Неверный памятник" });
 
 // Пользователь с магазином работает только с просчётами своего магазина; чужой — как несуществующий.
 const scoped = (req) => storeOf(req.currentUser);
@@ -237,7 +247,10 @@ router.get("/:id", wrap(async (req, res) => {
 router.post("/create-preorder", wrap(async (req, res) => {
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Отказ ставится только кнопкой «Отказ».
-  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, ...data } = req.body.preOrderData ?? {};
+  const { rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, product: chosen, ...data } = req.body.preOrderData ?? {};
+  // Старая вкладка памятник не присылает — остаётся тот, что в заявке.
+  const own = chosen === undefined ? undefined : productOf(chosen);
+  if (chosen !== undefined && own === undefined) return badProduct(res);
   if (siteLeadId != null && (typeof siteLeadId !== "string" || !UUID.test(siteLeadId))) return res.status(400).json({ message: "Неверный ID заявки" });
   let verifiedLead;
   if (siteLeadId) {
@@ -246,8 +259,9 @@ router.post("/create-preorder", wrap(async (req, res) => {
     try { verifiedLead = await siteLead(siteLeadId); }
     catch (error) { return res.status(error.status || 502).json({ message: error.message || "Не удалось проверить заявку с сайта" }); }
   }
-  const { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath, product } = verifiedLead ?? {};
-  const preOrderData = { ...data, ...(siteLeadId && { siteLeadId, siteLeadAttribution: { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath, product } }), managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
+  const { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath } = verifiedLead ?? {};
+  const product = own === undefined ? verifiedLead?.product : own;
+  const preOrderData = { ...data, ...(siteLeadId && { siteLeadId, siteLeadAttribution: { city, utmSource, utmMedium, utmCampaign, utmContent, entryPath, product } }), ...(!siteLeadId && product && { siteLeadAttribution: { product } }), managerId: req.currentUser.id, ...(scoped(req) && { storeAddress: scoped(req) }) };
 
   let preOrder;
   try {
@@ -283,10 +297,15 @@ router.put("/update-preorder/:id", wrap(async (req, res) => {
   const { id } = req.params;
   const { preOrderMaterials, preOrderServices, preOrderWorks } = req.body;
   // Менеджер и магазин просчёта при правке не меняются.
-  const { managerId, number, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, storeAddress, ...preOrderData } = req.body.preOrderData ?? {};
+  const { managerId, number, rejectedAt, rejectReason, rejectComment, callbackAt, callbackNotifiedAt, callbackUserId, siteLeadId, siteLeadAttribution, storeAddress, product: chosen, ...preOrderData } = req.body.preOrderData ?? {};
+  const product = productOf(chosen);
+  if (product === undefined) return badProduct(res);
 
   const preOrder = await PreOrders.findByPk(id);
   if (!inStore(req, preOrder)) return notFound(res);
+
+  // Памятник сменили или убрали; остальное из заявки сайта остаётся.
+  if (chosen !== undefined && (product || preOrder.siteLeadAttribution)) preOrderData.siteLeadAttribution = { ...preOrder.siteLeadAttribution, product };
 
   // Позиции пересоздаются целиком.
   await sequelize.transaction(async (transaction) => {

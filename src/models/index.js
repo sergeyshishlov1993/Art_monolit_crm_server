@@ -36,6 +36,7 @@ models.RolePermission = require("./RolePermission")(sequelize, DataTypes);
 models.Stores = require("./Stores")(sequelize, DataTypes);
 models.MockupDrafts = require("./MockupDrafts")(sequelize, DataTypes);
 models.MockupPrompts = require("./MockupPrompts")(sequelize, DataTypes);
+models.MockupResources = require("./MockupResources")(sequelize, DataTypes);
 models.AiUsage = require("./AiUsage")(sequelize, DataTypes);
 models.Setting = require("./Setting")(sequelize, DataTypes);
 models.OrderPayment = require("./OrderPayment")(sequelize, DataTypes);

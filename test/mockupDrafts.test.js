@@ -126,3 +126,27 @@ test("визуализация: в инструкции реальные раз�
   const { buildPrompt } = require("../src/services/visualize");
   assert.match(buildPrompt({ hasPlot: false, accessories: [], prompt: "" }), /flower bed is about 100 × 50 cm[\s\S]*Never make the flower bed/);
 });
+
+test("ресурсы и свои памятники: общие для всех, удаляет автор, файл не удаляется вместе с фото и черновиком", async () => {
+  const { fileKey, fileUrl } = (await api.request("POST", "/mockup-drafts/upload-url", { token: manager, body: { fileName: "steklo.png", resource: true } })).body;
+  assert.match(fileKey, /^mockups\/resources\//);
+  const add = (body) => api.request("POST", "/mockup-drafts/resources", { token: manager, body });
+  assert.equal((await add({ kind: "part", fileKey: "uploads/order.png", name: "x" })).status, 400);
+  assert.equal((await add({ kind: "part", fileKey, name: " " })).status, 400);
+  assert.equal((await add({ kind: "x", fileKey, name: "x" })).status, 400);
+  const { id } = (await add({ kind: "part", fileKey, name: " Стекло " })).body.resource;
+
+  const list = (await api.request("GET", "/mockup-drafts/resources?kind=part", { token: other })).body.resources;
+  const monuments = (await api.request("GET", "/mockup-drafts/resources?kind=monument", { token: other })).body.resources;
+  assert.ok(!monuments.some((r) => r.id === id));
+  assert.deepEqual(list.find((r) => r.id === id), { id, name: "Стекло", url: fileUrl, mine: false });
+
+  assert.equal((await api.request("DELETE", `/mockup-drafts/photo?key=${fileKey}`, { token: manager })).status, 400);
+  const data = { ...draft.data, photos: [{ url: fileUrl }] };
+  const saved = (await api.request("POST", "/mockup-drafts", { token: manager, body: { draft: { ...draft, data } } })).body.draft;
+  await api.request("DELETE", `/mockup-drafts/${saved.id}`, { token: manager });
+
+  assert.equal((await api.request("DELETE", `/mockup-drafts/resources/${id}`, { token: other })).status, 404);
+  assert.equal((await api.request("DELETE", `/mockup-drafts/resources/${id}`, { token: manager })).status, 200);
+  assert.deepEqual(deletedKeys, []);
+});

@@ -82,3 +82,23 @@ test("просчёт получает постоянный номер, его н
   const found = await api.request("GET", `/pre-orders?search=${b.number}`, { token: manager });
   assert.ok(found.body.orders.some((p) => p.id === b.id));
 });
+
+test("памятник просчёта: выбрать, сменить, убрать; данные заявки остаются", async () => {
+  const save = (method, path, data) => api.request(method, `/pre-orders/${path}`, { token: manager, body: { preOrderData: { isDraft: true, ...data } } });
+  const product = { id: randomUUID(), name: "Свой памятник", imageUrl: "https://cdn.example/own.png" };
+  const saved = async (id) => (await models.PreOrders.findByPk(id)).siteLeadAttribution;
+
+  assert.equal((await save("POST", "create-preorder", { product: { ...product, imageUrl: "http://evil/x.png" } })).status, 400);
+  const { id } = (await save("POST", "create-preorder", { product })).body.preOrder;
+  assert.deepEqual(await saved(id), { product });
+  await save("PUT", `update-preorder/${id}`, { name: "без памятника в запросе" });
+  assert.deepEqual(await saved(id), { product });
+  assert.equal((await save("PUT", `update-preorder/${id}`, { product: { id: "x" } })).status, 400);
+  await save("PUT", `update-preorder/${id}`, { product: null });
+  assert.equal((await saved(id)).product, null);
+
+  const fromLead = (await save("POST", "create-preorder", { siteLeadId: randomUUID() })).body.preOrder.id;
+  await save("PUT", `update-preorder/${fromLead}`, { product });
+  const attribution = await saved(fromLead);
+  assert.deepEqual([attribution.utmSource, attribution.product], ["google", product]);
+});

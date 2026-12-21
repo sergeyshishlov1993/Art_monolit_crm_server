@@ -12,11 +12,13 @@ const { startVisualization, visualizationJob, siteAccessories } = require("../se
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
 const router = Router();
-const { MockupDrafts, MockupPrompts, PreOrders, User } = models;
+const { MockupDrafts, MockupPrompts, MockupResources, PreOrders, User } = models;
 const mine = (req) => (req.currentUser.isOwner ? {} : { userId: req.currentUser.id });
 const fields = ["name", "data"];
 // Удалять можно только файлы конструктора, не фото заказов.
 const MOCKUP_KEY = /^mockups\/[0-9a-f-]{36}\.[a-z]+$/;
+// Ресурсы — в своей папке: под MOCKUP_KEY не подходят, поэтому не удаляются вместе с фото или черновиком.
+const RESOURCE_KEY = /^mockups\/resources\/[0-9a-f-]{36}\.[a-z]+$/;
 
 router.get("/", wrap(async (req, res) => {
   const preOrderId = req.query.preOrderId ? String(req.query.preOrderId) : null;
@@ -82,6 +84,34 @@ router.delete("/prompts/:id", wrap(async (req, res) => {
   res.json({ message: "Фраза удалена" });
 }));
 
+// Загруженные картинки: ресурсы (part: стекло, плиты) и свои памятники (monument). Общие для всех, удалить может автор или владелец.
+const KINDS = ["part", "monument"];
+const resourceJson = (r, req) => ({ id: r.id, name: r.name, url: fileUrl(r.fileKey), mine: r.userId === req.currentUser.id || req.currentUser.isOwner });
+
+router.get("/resources", wrap(async (req, res) => {
+  if (!KINDS.includes(req.query.kind)) return res.status(400).json({ message: "Неизвестный раздел" });
+  const resources = await MockupResources.findAll({ where: { kind: req.query.kind }, order: [["createdAt", "DESC"]] });
+  res.json({ resources: resources.map((r) => resourceJson(r, req)) });
+}));
+
+router.post("/resources", wrap(async (req, res) => {
+  const fileKey = String(req.body?.fileKey ?? "");
+  const name = String(req.body?.name ?? "").trim().slice(0, 120);
+  const kind = req.body?.kind;
+  if (!KINDS.includes(kind)) return res.status(400).json({ message: "Неизвестный раздел" });
+  if (!RESOURCE_KEY.test(fileKey)) return res.status(400).json({ message: "Это не файл ресурса" });
+  if (!name) return res.status(400).json({ message: "Нет названия" });
+  const resource = await MockupResources.create({ kind, name, fileKey, userId: req.currentUser.id });
+  res.json({ resource: resourceJson(resource, req) });
+}));
+
+// Файл в хранилище оставляем: картинка может стоять в сохранённых макетах, просчётах и предложениях.
+router.delete("/resources/:id", wrap(async (req, res) => {
+  const removed = await MockupResources.destroy({ where: { ...mine(req), id: req.params.id } });
+  if (!removed) return res.status(404).json({ message: "Ресурс не найден" });
+  res.json({ message: "Ресурс удалён" });
+}));
+
 router.get("/visualize/:id", wrap(async (req, res) => {
   const job = visualizationJob(req.params.id);
   if (!job) return res.status(404).json({ message: "Генерация не найдена" });
@@ -127,7 +157,7 @@ router.delete("/:id", wrap(async (req, res) => {
 router.post("/upload-url", wrap(async (req, res) => {
   const ext = path.extname(String(req.body.fileName ?? "")).toLowerCase();
   if (![".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"].includes(ext)) return res.status(400).json({ message: "Нужна картинка" });
-  const fileKey = `mockups/${randomUUID()}${ext}`;
+  const fileKey = `mockups/${req.body.resource ? "resources/" : ""}${randomUUID()}${ext}`;
   const presignedUrl = await s3Public.getSignedUrlPromise("putObject", { Bucket: process.env.S3_BUCKET_NAME, Key: fileKey, Expires: 300 });
   res.json({ presignedUrl, fileUrl: fileUrl(fileKey), fileKey });
 }));
