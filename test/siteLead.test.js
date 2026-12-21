@@ -49,7 +49,7 @@ test("site lead link is idempotent, scoped, and immutable", async () => {
   assert.deepEqual(a.body.preOrder.siteLeadAttribution, { city: "cherkasy", utmSource: "google", utmMedium: "cpc", utmCampaign: "spring", utmContent: "banner", entryPath: "/catalog/1", product: { id: lead.productId, name: lead.productTitle, imageUrl: lead.productImageUrl } });
   assert.equal((await api.request("GET", `/pre-orders/site-lead/${leadId}`, { token: manager })).body.preOrderId, a.body.preOrder.id);
   // Новая заявка переведена «В роботу» на сайте
-  assert.ok(upstreamCalls.some((c) => c.method === "PUT" && c.url.endsWith(`/leads/crm/${leadId}`) && JSON.parse(c.body).status === "IN_PROGRESS"));
+  assert.ok(upstreamCalls.some((c) => c.method === "PUT" && c.url.endsWith(`/leads/crm/${leadId}`) && JSON.parse(c.body).status === "CALCULATION"));
   await api.request("PUT", `/pre-orders/update-preorder/${a.body.preOrder.id}`, { token: manager, body: { preOrderData: { siteLeadId: randomUUID() } } });
   assert.equal((await models.PreOrders.findByPk(a.body.preOrder.id)).siteLeadId, leadId);
   assert.equal((await api.request("POST", "/pre-orders/create-preorder", { token: noCalculation, body })).status, 403);

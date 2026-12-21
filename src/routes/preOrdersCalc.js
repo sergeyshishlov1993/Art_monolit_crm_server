@@ -285,9 +285,9 @@ router.post("/create-preorder", wrap(async (req, res) => {
     throw error;
   }
 
-  // Новую заявку с сайта, по которой сделали просчёт, переводим «В роботу». Сбой сайта просчёт не отменяет.
-  if (verifiedLead?.status === "NEW") {
-    siteApi(`/leads/crm/${siteLeadId}`, { method: "PUT", body: { status: "IN_PROGRESS" } })
+  // Заявку с сайта, по которой сделали просчёт, переводим в «Прорахунок». Сбой сайта просчёт не отменяет.
+  if (verifiedLead?.status === "NEW" || verifiedLead?.status === "IN_PROGRESS") {
+    siteApi(`/leads/crm/${siteLeadId}`, { method: "PUT", body: { status: "CALCULATION" } })
       .catch((error) => console.error("Не удалось сменить статус заявки сайта:", error.message));
   }
   res.status(200).json({ message: "Успішно створено передзамовлення", preOrder });

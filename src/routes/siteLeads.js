@@ -6,7 +6,7 @@ const { siteApi } = require("../services/siteApi");
 
 // Экран «Заявки с сайта»: заявки и их статусы живут на сайте, CRM читает и меняет их через API сайта.
 const router = Router();
-const STATUSES = ["NEW", "IN_PROGRESS", "DONE", "CANCELED"];
+const STATUSES = ["NEW", "IN_PROGRESS", "CALCULATION", "OFFER", "ORDERED", "REJECTED"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Магазин CRM → город сайта (id из настроек сайта). Магазин не в списке (и владелец) — видит все города.
@@ -42,6 +42,7 @@ router.get("/", wrap(async (req, res) => {
       message: lead.message,
       source: lead.source,
       status: lead.status,
+      rejectReason: lead.rejectReason ?? null,
       adminComment: lead.adminComment,
       city: lead.city,
       utmSource: lead.utmSource,
@@ -56,22 +57,27 @@ router.get("/", wrap(async (req, res) => {
   });
 }));
 
-// { status?, adminComment? } — то же, что правка заявки в админке сайта.
+// { status?, rejectReason?, adminComment? } — то же, что правка заявки в админке сайта.
 router.put("/:id", wrap(async (req, res) => {
   const { id } = req.params;
   if (!UUID.test(id)) return res.status(400).json({ message: "Неверный ID заявки" });
-  const { status, adminComment } = req.body ?? {};
+  const { status, rejectReason, adminComment } = req.body ?? {};
   if (status !== undefined && !STATUSES.includes(status)) return res.status(400).json({ message: "Неверный статус" });
   if (adminComment !== undefined && typeof adminComment !== "string") return res.status(400).json({ message: "Неверный комментарий" });
+  if (rejectReason !== undefined && rejectReason !== null && typeof rejectReason !== "string") return res.status(400).json({ message: "Неверная причина отказа" });
 
   try {
     // Заявку чужого города не показываем — и не меняем.
     if (cityOf(req) && (await siteApi(`/leads/crm/${id}`)).city !== cityOf(req)) return res.status(404).json({ message: "Заявка не найдена" });
     const lead = await siteApi(`/leads/crm/${id}`, {
       method: "PUT",
-      body: { ...(status && { status }), ...(adminComment !== undefined && { adminComment: adminComment.slice(0, 1000) }) },
+      body: {
+        ...(status && { status }),
+        ...(rejectReason !== undefined && { rejectReason: rejectReason?.trim().slice(0, 1000) || null }),
+        ...(adminComment !== undefined && { adminComment: adminComment.slice(0, 1000) }),
+      },
     });
-    res.json({ status: lead.status, adminComment: lead.adminComment });
+    res.json({ status: lead.status, rejectReason: lead.rejectReason ?? null, adminComment: lead.adminComment });
   } catch (error) {
     fail(res, error);
   }

@@ -56,11 +56,11 @@ test("список заявок: права, фильтры к сайту и п�
 
 test("смена статуса уходит на сайт, мусор отклоняется", async () => {
   assert.equal((await api.request("PUT", `/site-leads/${leadId}`, { token: manager, body: { status: "WRONG" } })).status, 400);
-  assert.equal((await api.request("PUT", "/site-leads/not-a-uuid", { token: manager, body: { status: "DONE" } })).status, 400);
-  assert.equal((await api.request("PUT", `/site-leads/${leadId}`, { token: noCalculation, body: { status: "DONE" } })).status, 403);
+  assert.equal((await api.request("PUT", "/site-leads/not-a-uuid", { token: manager, body: { status: "ORDERED" } })).status, 400);
+  assert.equal((await api.request("PUT", `/site-leads/${leadId}`, { token: noCalculation, body: { status: "ORDERED" } })).status, 403);
 
-  const res = await api.request("PUT", `/site-leads/${leadId}`, { token: manager, body: { status: "DONE", adminComment: "Замовив" } });
+  const res = await api.request("PUT", `/site-leads/${leadId}`, { token: manager, body: { status: "ORDERED", adminComment: "Замовив" } });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { status: "DONE", adminComment: "Замовив" });
-  assert.deepEqual(calls.at(-1), { method: "PUT", url: `https://site.test/api/leads/crm/${leadId}`, body: { status: "DONE", adminComment: "Замовив" }, auth: "Bearer test-secret" });
+  assert.deepEqual(res.body, { status: "ORDERED", rejectReason: null, adminComment: "Замовив" });
+  assert.deepEqual(calls.at(-1), { method: "PUT", url: `https://site.test/api/leads/crm/${leadId}`, body: { status: "ORDERED", adminComment: "Замовив" }, auth: "Bearer test-secret" });
 });
