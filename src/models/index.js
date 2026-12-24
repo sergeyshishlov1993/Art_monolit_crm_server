@@ -37,6 +37,7 @@ models.Stores = require("./Stores")(sequelize, DataTypes);
 models.MockupDrafts = require("./MockupDrafts")(sequelize, DataTypes);
 models.MockupPrompts = require("./MockupPrompts")(sequelize, DataTypes);
 models.MockupResources = require("./MockupResources")(sequelize, DataTypes);
+models.MockupJournal = require("./MockupJournal")(sequelize, DataTypes);
 models.AiUsage = require("./AiUsage")(sequelize, DataTypes);
 models.Setting = require("./Setting")(sequelize, DataTypes);
 models.OrderPayment = require("./OrderPayment")(sequelize, DataTypes);
@@ -75,6 +76,7 @@ models.Permission.belongsToMany(models.Role, {
 });
 
 models.MockupDrafts.belongsTo(models.User, { foreignKey: "userId", as: "author" });
+models.MockupJournal.belongsTo(models.User, { foreignKey: "userId", as: "author" });
 
 Object.values(models).forEach((model) => {
   if (model.associate) {

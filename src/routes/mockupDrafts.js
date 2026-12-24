@@ -1,6 +1,7 @@
 const path = require("path");
 const { randomUUID } = require("crypto");
 const { Router } = require("express");
+const { Op } = require("sequelize");
 const { models } = require("../models");
 const { s3Public, fileUrl } = require("../s3Config");
 const { wrap } = require("../middleware/auth");
@@ -12,13 +13,16 @@ const { startVisualization, visualizationJob, siteAccessories } = require("../se
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
 const router = Router();
-const { MockupDrafts, MockupPrompts, MockupResources, PreOrders, User } = models;
+const JOURNAL_PAGE = 30;
+const { MockupDrafts, MockupJournal, MockupPrompts, MockupResources, PreOrders, User } = models;
 const mine = (req) => (req.currentUser.isOwner ? {} : { userId: req.currentUser.id });
 const fields = ["name", "data"];
 // Удалять можно только файлы конструктора, не фото заказов.
 const MOCKUP_KEY = /^mockups\/[0-9a-f-]{36}\.[a-z]+$/;
 // Ресурсы — в своей папке: под MOCKUP_KEY не подходят, поэтому не удаляются вместе с фото или черновиком.
 const RESOURCE_KEY = /^mockups\/resources\/[0-9a-f-]{36}\.[a-z]+$/;
+// Журнал ИИ-фото — тоже в своей папке, файл удаляется только вместе с записью журнала.
+const JOURNAL_KEY = /^mockups\/journal\/[0-9a-f-]{36}\.[a-z]+$/;
 
 router.get("/", wrap(async (req, res) => {
   const preOrderId = req.query.preOrderId ? String(req.query.preOrderId) : null;
@@ -112,6 +116,52 @@ router.delete("/resources/:id", wrap(async (req, res) => {
   res.json({ message: "Ресурс удалён" });
 }));
 
+// Журнал ИИ-фото: менеджер сохраняет удачное фото кнопкой, все видят и берут промт. Удаляет автор или владелец.
+const journalJson = (j, req) => ({
+  id: j.id,
+  prompt: j.prompt,
+  accessories: j.accessories,
+  url: fileUrl(j.fileKey),
+  author: j.author?.name ?? null,
+  createdAt: j.createdAt,
+  mine: j.userId === req.currentUser.id || req.currentUser.isOwner,
+});
+
+// ?before=<createdAt последней записи> — следующая страница.
+router.get("/journal", wrap(async (req, res) => {
+  const before = req.query.before ? new Date(String(req.query.before)) : null;
+  const items = await MockupJournal.findAll({
+    where: before && !isNaN(before) ? { createdAt: { [Op.lt]: before } } : {},
+    include: { model: User, as: "author", attributes: ["name"] },
+    order: [["createdAt", "DESC"]],
+    limit: JOURNAL_PAGE,
+  });
+  res.json({ items: items.map((j) => journalJson(j, req)), more: items.length === JOURNAL_PAGE });
+}));
+
+router.post("/journal", wrap(async (req, res) => {
+  const fileKey = String(req.body?.fileKey ?? "");
+  if (!JOURNAL_KEY.test(fileKey)) return res.status(400).json({ message: "Это не файл журнала" });
+  const accessories = siteAccessories(req.body?.accessories, 8);
+  if (!accessories) return res.status(400).json({ message: "Аксессуары — только из каталога сайта" });
+  const entry = await MockupJournal.create({
+    fileKey,
+    accessories,
+    prompt: String(req.body?.prompt ?? "").slice(0, 1000).trim(),
+    userId: req.currentUser.id,
+  });
+  entry.author = req.currentUser;
+  res.json({ item: journalJson(entry, req) });
+}));
+
+router.delete("/journal/:id", wrap(async (req, res) => {
+  const entry = await MockupJournal.findOne({ where: { ...mine(req), id: req.params.id } });
+  if (!entry) return res.status(404).json({ message: "Запись журнала не найдена" });
+  await entry.destroy();
+  await deleteFileFromS3(entry.fileKey).catch(console.error);
+  res.json({ message: "Запись журнала удалена" });
+}));
+
 router.get("/visualize/:id", wrap(async (req, res) => {
   const job = visualizationJob(req.params.id);
   if (!job) return res.status(404).json({ message: "Генерация не найдена" });
@@ -157,7 +207,8 @@ router.delete("/:id", wrap(async (req, res) => {
 router.post("/upload-url", wrap(async (req, res) => {
   const ext = path.extname(String(req.body.fileName ?? "")).toLowerCase();
   if (![".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"].includes(ext)) return res.status(400).json({ message: "Нужна картинка" });
-  const fileKey = `mockups/${req.body.resource ? "resources/" : ""}${randomUUID()}${ext}`;
+  const folder = req.body.resource ? "resources/" : req.body.journal ? "journal/" : "";
+  const fileKey = `mockups/${folder}${randomUUID()}${ext}`;
   const presignedUrl = await s3Public.getSignedUrlPromise("putObject", { Bucket: process.env.S3_BUCKET_NAME, Key: fileKey, Expires: 300 });
   res.json({ presignedUrl, fileUrl: fileUrl(fileKey), fileKey });
 }));

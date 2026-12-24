@@ -150,3 +150,43 @@ test("ресурсы и свои памятники: общие для всех,
   assert.equal((await api.request("DELETE", `/mockup-drafts/resources/${id}`, { token: manager })).status, 200);
   assert.deepEqual(deletedKeys, []);
 });
+
+test("журнал ИИ-фото: сохраняется по кнопке, общий для всех, удаляет автор вместе с файлом, старше 90 дней чистится", async () => {
+  const { fileKey, fileUrl } = (await api.request("POST", "/mockup-drafts/upload-url", { token: manager, body: { fileName: "photo.png", journal: true } })).body;
+  assert.match(fileKey, /^mockups\/journal\//);
+  const glass = { name: "Ваза", url: "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/vase.webp" };
+  const add = (body) => api.request("POST", "/mockup-drafts/journal", { token: manager, body });
+  assert.equal((await add({ fileKey: "mockups/11111111-1111-1111-1111-111111111111.png", accessories: [] })).status, 400);
+  assert.equal((await add({ fileKey, accessories: [{ name: "x", url: "https://evil/x.png" }] })).status, 400);
+  const saved = await add({ fileKey, prompt: " плитка вокруг ", accessories: [glass] });
+  assert.equal(saved.status, 200);
+  const { id } = saved.body.item;
+
+  const { items, more } = (await api.request("GET", "/mockup-drafts/journal", { token: other })).body;
+  const item = items.find((j) => j.id === id);
+  assert.equal(more, false);
+  assert.deepEqual([item.prompt, item.accessories, item.url, item.mine], ["плитка вокруг", [glass], fileUrl, false]);
+  assert.ok(item.author);
+  const later = (await api.request("GET", `/mockup-drafts/journal?before=${encodeURIComponent(item.createdAt)}`, { token: other })).body.items;
+  assert.ok(!later.some((j) => j.id === id));
+
+  // файл журнала не удаляется как фото конструктора
+  assert.equal((await api.request("DELETE", `/mockup-drafts/photo?key=${fileKey}`, { token: manager })).status, 400);
+  assert.equal((await api.request("DELETE", `/mockup-drafts/journal/${id}`, { token: other })).status, 404);
+  assert.equal((await api.request("DELETE", `/mockup-drafts/journal/${id}`, { token: manager })).status, 200);
+  assert.deepEqual(deletedKeys, [fileKey]);
+
+  const { pruneJournal, JOURNAL_DAYS } = require("../src/services/mockups");
+  const day = 24 * 60 * 60 * 1000;
+  const make = (key, age) => {
+    const at = new Date(Date.now() - age * day);
+    return models.MockupJournal.create({ userId: "u", fileKey: key, accessories: [], createdAt: at, updatedAt: at }, { silent: true });
+  };
+  await make("mockups/journal/old.png", JOURNAL_DAYS + 1);
+  const fresh = await make("mockups/journal/fresh.png", JOURNAL_DAYS - 1);
+  deletedKeys = [];
+  assert.equal(await pruneJournal(), 1);
+  assert.deepEqual(deletedKeys, ["mockups/journal/old.png"]);
+  assert.ok(await models.MockupJournal.findByPk(fresh.id));
+  await models.MockupJournal.destroy({ where: {} });
+});

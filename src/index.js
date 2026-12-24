@@ -101,6 +101,7 @@ if (require.main === module) {
   settings.loadSettings().catch((error) => console.error("Настройки не загружены:", error.message)).then(() => {
     settings.applySettings();
     require("./services/stuckOrders").startStuckDigest();
+    require("./services/mockups").startJournalPrune();
   });
   loadBans().catch((error) => console.error("Баны IP не загружены:", error.message));
   app.listen(appPort, () => console.log(`Приложение запущено на http://localhost:${appPort}`));
