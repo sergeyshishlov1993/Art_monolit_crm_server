@@ -8,7 +8,7 @@ const { wrap } = require("../middleware/auth");
 const { deleteFileFromS3 } = require("../services/photoService");
 const { removeMockup } = require("../services/mockups");
 const { variantOf } = require("../utils/variants");
-const { startVisualization, visualizationJob, siteAccessories } = require("../services/visualize");
+const { startVisualization, visualizationJob, siteAccessories, VARIANT_COUNTS } = require("../services/visualize");
 
 // Черновики конструктора макета. Каждый видит и меняет свои, владелец — все.
 // Предварительные макеты просчёта (?preOrderId=) видят все, кому открыт просчёт или заказ: менеджер, дизайнер.
@@ -61,6 +61,7 @@ router.post("/visualize", wrap(async (req, res) => {
     plotKey: plotKey || null,
     accessories,
     prompt: String(prompt ?? "").slice(0, 1000).trim(),
+    count: VARIANT_COUNTS.includes(Number(req.body?.count)) ? Number(req.body.count) : 1,
   }, req.currentUser.id);
   res.json({ id });
 }));

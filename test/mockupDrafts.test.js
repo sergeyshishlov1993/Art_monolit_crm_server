@@ -134,6 +134,7 @@ test("быстрые фразы: общие для всех, без дублей
 test("визуализация: в инструкции реальные размеры, цветник не раздувать", () => {
   const { buildPrompt } = require("../src/services/visualize");
   assert.match(buildPrompt({ hasPlot: false, accessories: [], prompt: "" }), /flower bed is about 100 × 50 cm[\s\S]*Never make the flower bed/);
+  assert.match(buildPrompt({ hasPlot: false, accessories: [], prompt: "" }), /vases and lamps are small: 25, 30 or 40 cm tall — a quarter to a third of the stele height[\s\S]*a vase or a lamp is never knee-high/);
 });
 
 test("ресурсы и свои памятники: общие для всех, удаляет автор, файл не удаляется вместе с фото и черновиком", async () => {
@@ -198,4 +199,29 @@ test("журнал ИИ-фото: сохраняется по кнопке, об
   assert.deepEqual(deletedKeys, ["mockups/journal/old.png"]);
   assert.ok(await models.MockupJournal.findByPk(fresh.id));
   await models.MockupJournal.destroy({ where: {} });
+});
+
+test("визуализация: несколько вариантов за один запрос к OpenAI", async () => {
+  const { startVisualization, visualizationJob } = require("../src/services/visualize");
+  const savedGet = s3.getObject;
+  const savedFetch = global.fetch;
+  let sentN;
+  s3.getObject = () => ({ promise: async () => ({ Body: Buffer.from("png"), ContentType: "image/png" }) });
+  global.fetch = async (url, options) => {
+    if (!String(url).includes("api.openai.com")) return savedFetch(url, options);
+    sentN = options.body.get("n");
+    const data = Array.from({ length: Number(sentN) }, (_, i) => ({ b64_json: `img${i}` }));
+    return new Response(JSON.stringify({ data, usage: { output_tokens: 10 } }), { status: 200 });
+  };
+  try {
+    const id = startVisualization({ mockupKey: "mockups/00000000-0000-0000-0000-000000000000.png", plotKey: null, accessories: [], prompt: "", count: 2 }, "u");
+    for (let i = 0; i < 50 && visualizationJob(id).status === "pending"; i++) await new Promise((r) => setTimeout(r, 20));
+    const job = visualizationJob(id);
+    assert.equal(sentN, "2");
+    assert.deepEqual(job.images, ["data:image/png;base64,img0", "data:image/png;base64,img1"]);
+    assert.equal(job.image, job.images[0]);
+  } finally {
+    s3.getObject = savedGet;
+    global.fetch = savedFetch;
+  }
 });

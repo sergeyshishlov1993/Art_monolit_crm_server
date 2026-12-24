@@ -8,7 +8,9 @@ const { models } = require("../models");
 // Генерация идёт ~30–60 с, а nginx рвёт запрос через 60 с, поэтому: запустили → вернули id → клиент спрашивает статус.
 // ponytail: задачи в памяти одного процесса; при нескольких инстансах — в БД или Redis.
 const jobs = new Map();
+const VARIANT_COUNTS = [1, 2, 4];
 const JOB_TTL = 10 * 60 * 1000;
+const GENERATE_TIMEOUT = 8 * 60 * 1000; // 4 варианта рисуются дольше одного
 
 // Картинки аксессуаров — только из каталога сайта.
 const SITE_IMAGES = "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/";
@@ -19,7 +21,8 @@ const BASE_PROMPT = [
   "Keep the memorial exactly as in the first image: shape, proportions, stone colour, portrait, engraved text and ornaments. Do not add or change any text.",
   "Clear sunny weather, clean blue sky without clouds, soft natural daylight, realistic shadows, camera at eye level, slight 3/4 angle.",
   "Keep realistic real-world proportions: the memorial stele is about 100–120 cm tall; a flower bed is about 100 × 50 cm, low, inside the grave border and not wider than the memorial base;",
-  "vases and lamps are 25–40 cm tall; a bench is about 100 cm long; paving covers a plot of about 2 × 2 m. Never make the flower bed or the accessories oversized.",
+  "vases and lamps are small: 25, 30 or 40 cm tall — a quarter to a third of the stele height;",
+  "a bench is about 100 cm long; paving covers a plot of about 2 × 2 m. Never make the flower bed or the accessories oversized: a vase or a lamp is never knee-high or as tall as the stele.",
 ].join(" ");
 
 function buildPrompt({ hasPlot, accessories, prompt }) {
@@ -35,7 +38,7 @@ function buildPrompt({ hasPlot, accessories, prompt }) {
     hasPlot
       ? "Place it on the grave plot from the second image and keep that surrounding."
       : "Neat cemetery surroundings: green grass, tidy neighbouring graves, trees in the background.",
-    items && `Also place these items next to the memorial, matching their reference images: ${items}.`,
+    items && `Also place these items next to the memorial, matching their reference images and keeping their real small sizes from above: ${items}.`,
     landscape &&
       `Landscape the grave plot with these elements, matching their reference images: ${landscape}. A fence goes around the perimeter of the grave; slabs, paving and platforms lie flat on the ground of the plot.`,
     prompt && `Manager's wishes (in Russian or Ukrainian): ${prompt}`,
@@ -52,9 +55,11 @@ const fromSite = async (url) => {
   return new Blob([await response.arrayBuffer()], { type: response.headers.get("content-type") || "image/webp" });
 };
 
-async function generate({ mockupKey, plotKey, accessories, prompt }) {
+// count — сколько вариантов за один запрос (OpenAI отдаёт до 10, мы разрешаем 1, 2 или 4).
+async function generate({ mockupKey, plotKey, accessories, prompt, count = 1 }) {
   const form = new FormData();
   form.append("model", "gpt-image-2");
+  form.append("n", String(count));
   form.append("size", "1024x1536");
   form.append("quality", "medium");
   form.append("prompt", buildPrompt({ hasPlot: !!plotKey, accessories, prompt }));
@@ -65,13 +70,13 @@ async function generate({ mockupKey, plotKey, accessories, prompt }) {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,
-    signal: AbortSignal.timeout(5 * 60 * 1000),
+    signal: AbortSignal.timeout(GENERATE_TIMEOUT),
   }).catch((cause) => {
     throw new Error("Нет связи с OpenAI", { cause });
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error?.message ?? `OpenAI ответил ${response.status}`);
-  return { image: `data:image/png;base64,${body.data[0].b64_json}`, usage: body.usage };
+  return { images: body.data.map((d) => `data:image/png;base64,${d.b64_json}`), usage: body.usage };
 }
 
 // Цены gpt-image-2, $ за 1M токенов (developers.openai.com/api/docs/pricing): текст на входе, картинки на входе, выход.
@@ -88,8 +93,8 @@ function startVisualization(input, userId) {
   jobs.set(id, { status: "pending" });
   setTimeout(() => jobs.delete(id), JOB_TTL).unref();
   generate(input)
-    .then(({ image, usage }) => {
-      jobs.set(id, { status: "done", image });
+    .then(({ images, usage }) => {
+      jobs.set(id, { status: "done", images, image: images[0] }); // image — для вкладок со старой версией CRM
       models.AiUsage.create({
         userId,
         inputTokens: usage?.input_tokens ?? 0,
@@ -113,4 +118,4 @@ const siteAccessories = (list, max) =>
     ? (list ?? []).slice(0, max).map((a) => ({ name: a.name.slice(0, 100), url: String(a.url), ...(a.group === "landscaping" && { group: "landscaping" }) }))
     : null;
 
-module.exports = { siteAccessories, startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT };
+module.exports = { siteAccessories, startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT, VARIANT_COUNTS };
