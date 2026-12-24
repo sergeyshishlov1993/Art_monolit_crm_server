@@ -15,9 +15,12 @@ const cityOf = (req) => STORE_CITY[storeOf(req.currentUser)];
 
 const fail = (res, error) => res.status(error.status || 502).json({ message: error.message || "Сайт не ответил" });
 
-// ?status=NEW&search=…&page=2 → { items, total, page, totalPages }; у заявки с просчётом — preOrderId.
+// ?status=NEW&search=…&page=2&limit=25 → { items, total, page, totalPages }; у заявки с просчётом — preOrderId.
 router.get("/", wrap(async (req, res) => {
-  const query = new URLSearchParams({ page: String(Math.max(1, parseInt(req.query.page, 10) || 1)) });
+  const query = new URLSearchParams({
+    page: String(Math.max(1, parseInt(req.query.page, 10) || 1)),
+    limit: String(Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20))),
+  });
   if (STATUSES.includes(req.query.status)) query.set("status", req.query.status);
   const search = String(req.query.search ?? "").trim().slice(0, 100);
   if (search) query.set("search", search);

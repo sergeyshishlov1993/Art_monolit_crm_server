@@ -50,8 +50,13 @@ test("список заявок: права, фильтры к сайту и п�
   assert.equal(res.body.items[0].productTitle, "Пам'ятник 168");
   assert.equal(res.body.items[0].productImageUrl, "https://cdn.example/168.webp");
 
-  await api.request("GET", "/site-leads?status=BOGUS", { token: manager });
+  assert.equal(url.searchParams.get("limit"), "20");
+
+  await api.request("GET", "/site-leads?status=BOGUS&limit=500", { token: manager });
   assert.equal(new URL(calls.at(-1).url).searchParams.has("status"), false);
+  assert.equal(new URL(calls.at(-1).url).searchParams.get("limit"), "100");
+  await api.request("GET", "/site-leads?limit=25", { token: manager });
+  assert.equal(new URL(calls.at(-1).url).searchParams.get("limit"), "25");
 });
 
 test("смена статуса уходит на сайт, мусор отклоняется", async () => {
