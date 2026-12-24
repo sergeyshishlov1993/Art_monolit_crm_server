@@ -23,14 +23,21 @@ const BASE_PROMPT = [
 ].join(" ");
 
 function buildPrompt({ hasPlot, accessories, prompt }) {
-  let index = hasPlot ? 3 : 2;
+  // Картинки аксессуаров идут после макета (и фото участка) в том же порядке, что список.
+  const first = hasPlot ? 3 : 2;
+  const listed = (group) =>
+    accessories.map((a, i) => ({ ...a, image: first + i })).filter((a) => (a.group === "landscaping") === group)
+      .map((a) => `${a.name} (image ${a.image})`).join(", ");
+  const items = listed(false);
+  const landscape = listed(true);
   return [
     getSetting("ai.masterPrompt") || BASE_PROMPT,
     hasPlot
       ? "Place it on the grave plot from the second image and keep that surrounding."
       : "Neat cemetery surroundings: green grass, tidy neighbouring graves, trees in the background.",
-    accessories.length &&
-      `Also place these items next to the memorial, matching their reference images: ${accessories.map((a) => `${a.name} (image ${index++})`).join(", ")}.`,
+    items && `Also place these items next to the memorial, matching their reference images: ${items}.`,
+    landscape &&
+      `Landscape the grave plot with these elements, matching their reference images: ${landscape}. A fence goes around the perimeter of the grave; slabs, paving and platforms lie flat on the ground of the plot.`,
     prompt && `Manager's wishes (in Russian or Ukrainian): ${prompt}`,
   ].filter(Boolean).join("\n");
 }
@@ -103,7 +110,7 @@ const visualizationJob = (id) => jobs.get(id);
 // Аксессуары — только картинки каталога сайта: [{ name, url }]; иначе null.
 const siteAccessories = (list, max) =>
   (list ?? []) instanceof Array && (list ?? []).every((a) => typeof a?.name === "string" && String(a.url).startsWith(SITE_IMAGES))
-    ? (list ?? []).slice(0, max).map((a) => ({ name: a.name.slice(0, 100), url: String(a.url) }))
+    ? (list ?? []).slice(0, max).map((a) => ({ name: a.name.slice(0, 100), url: String(a.url), ...(a.group === "landscaping" && { group: "landscaping" }) }))
     : null;
 
 module.exports = { siteAccessories, startVisualization, visualizationJob, buildPrompt, costOf, BASE_PROMPT };

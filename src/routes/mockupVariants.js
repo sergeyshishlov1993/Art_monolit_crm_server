@@ -21,28 +21,58 @@ const site = async (path) => {
   }
 };
 
-// id категорий на сайте не меняются — узнаём один раз; не вышло — спросим в следующий раз.
-let categoryIds = null;
-const categoryId = async (key) => {
-  categoryIds ??= site("/categories")
-    .then((list) => Object.fromEntries(list.map((c) => [c.slug, c.id])))
-    .catch((error) => {
-      categoryIds = null;
+// Категории сайта держим 10 минут: новая подкатегория «Благоустрою» появится без перезапуска. Не вышло — спросим в следующий раз.
+const CATEGORIES_TTL = 10 * 60 * 1000;
+let categories = null;
+const siteCategories = () => {
+  if (!categories) {
+    categories = site("/categories").catch((error) => {
+      categories = null;
       throw error;
     });
-  const id = (await categoryIds)[SLUGS[key]];
-  if (!id) throw siteError(new Error(`На сайте нет категории ${SLUGS[key]}`));
+    setTimeout(() => (categories = null), CATEGORIES_TTL).unref();
+  }
+  return categories;
+};
+const categoryId = async (slug) => {
+  const id = (await siteCategories()).find((c) => c.slug === slug)?.id;
+  if (!id) throw siteError(new Error(`На сайте нет категории ${slug}`));
   return id;
 };
+// Подкатегории «Благоустрою» (плиты, ограды, майданчики) — для ИИ-фото, в порядке сайта.
+const LANDSCAPING = "blagoustrij";
+const landscaping = async () => {
+  const list = await siteCategories();
+  const parentId = list.find((c) => c.slug === LANDSCAPING)?.id;
+  return parentId
+    ? list.filter((c) => c.parentId === parentId && c.isActive !== false).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+    : [];
+};
 
-// ?category=single&search=151&page=2 → { products, hasMore }
+router.get("/site/landscaping", wrap(async (req, res) => {
+  try {
+    res.json({ categories: (await landscaping()).map((c) => ({ slug: c.slug, name: c.name })) });
+  } catch (error) {
+    if (!error.site) throw error;
+    console.error(error);
+    res.status(502).json({ message: "Сайт не отдал каталог" });
+  }
+}));
+
+// ?category=single&search=151&page=2 → { products, hasMore }; category=landscaping&sub=ogorozhi — подкатегория «Благоустрою».
 router.get("/site", wrap(async (req, res) => {
   const category = String(req.query.category);
   const search = String(req.query.search ?? "").trim();
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-  if (!Object.hasOwn(SLUGS, category)) return res.status(400).json({ message: "Неизвестная категория" });
+  const sub = String(req.query.sub ?? "");
+  if (!Object.hasOwn(SLUGS, category) && category !== "landscaping") return res.status(400).json({ message: "Неизвестная категория" });
   try {
-    const query = new URLSearchParams({ categoryId: await categoryId(category), page, limit: PAGE_SIZE });
+    let id;
+    if (category === "landscaping") {
+      id = (await landscaping()).find((c) => c.slug === sub)?.id;
+      if (!id) return res.status(400).json({ message: "Неизвестная категория" });
+    } else id = await categoryId(SLUGS[category]);
+    const query = new URLSearchParams({ categoryId: id, page, limit: PAGE_SIZE });
     if (search) query.set("search", search);
     const { items, hasMore } = await site(`/products?${query}`);
     const products = items

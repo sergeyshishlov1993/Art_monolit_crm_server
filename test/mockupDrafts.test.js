@@ -101,6 +101,15 @@ test("визуализация: промпт — ясное небо, аксес
   assert.match(prompt, /clean blue sky/);
   assert.match(prompt, /Лампада \(image 3\), Лавка \(image 4\)/);
   assert.match(prompt, /лавка справа/);
+
+  const scene = buildPrompt({
+    hasPlot: false,
+    accessories: [{ name: "Ваза" }, { name: "Огорожа", group: "landscaping" }, { name: "Лампада" }, { name: "Плити", group: "landscaping" }],
+    prompt: "",
+  });
+  assert.match(scene, /next to the memorial[^\n]*: Ваза \(image 2\), Лампада \(image 4\)\./);
+  assert.match(scene, /Landscape the grave plot[^\n]*: Огорожа \(image 3\), Плити \(image 5\)\. A fence goes around the perimeter/);
+  assert.doesNotMatch(buildPrompt({ hasPlot: false, accessories: [{ name: "Ваза" }], prompt: "" }), /Landscape/);
 });
 
 test("быстрые фразы: общие для всех, без дублей, удаляет автор", async () => {

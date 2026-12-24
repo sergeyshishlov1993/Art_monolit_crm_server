@@ -122,7 +122,8 @@ const ENDPOINTS = [
   { group: "Просчёты", method: "DELETE", path: "/pre-orders/remove-order/:orderId", access: ["calculation"], params: "orderId — id просчёта", about: "Удалить просчёт с позициями.", returns: "{ message }" },
 
   // Конструктор
-  { group: "Конструктор", method: "GET", path: "/mockup-variants/site", access: DRAFTS_WRITE, query: "category (single | double | complex | military | cross | accessories), search, page", about: "Каталог памятников и аксессуаров с сайта, по 24. Сайт недоступен — 502.", returns: "{ products, hasMore }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-variants/site", access: DRAFTS_WRITE, query: "category (single | double | complex | military | cross | accessories | landscaping), sub (подкатегория «Благоустрою» для landscaping), search, page", about: "Каталог памятников, аксессуаров и благоустройства с сайта, по 24. Сайт недоступен — 502.", returns: "{ products, hasMore }" },
+  { group: "Конструктор", method: "GET", path: "/mockup-variants/site/landscaping", access: DRAFTS_WRITE, about: "Подкатегории «Благоустрою» с сайта (плиты, ограды, майданчики) для ИИ-фото. Сайт недоступен — 502.", returns: "{ categories: [{ slug, name }] }" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts", access: DRAFTS, query: "preOrderId? — макеты просчёта (с данными), иначе свои черновики", about: "Черновики макетов, до 200.", returns: "{ drafts: [{ id, name, previewUrl, author, updatedAt, mine, data?, variant? }] }" },
   { group: "Конструктор", method: "GET", path: "/mockup-drafts/:id", access: DRAFTS, params: "id черновика", about: "Свой черновик (владельцу — любой).", returns: "{ draft }" },
   { group: "Конструктор", method: "POST", path: "/mockup-drafts", access: DRAFTS_WRITE, body: "{ draft: { name, data, preOrderId?, variant? } }", about: "Сохранить новый черновик.", returns: "{ draft: { id, updatedAt } }" },
