@@ -137,6 +137,24 @@ test("визуализация: в инструкции реальные раз�
   assert.match(buildPrompt({ hasPlot: false, accessories: [], prompt: "" }), /vases and lamps are small: 25, 30 or 40 cm tall — a quarter to a third of the stele height[\s\S]*a vase or a lamp is never knee-high/);
 });
 
+test("ИИ-фото: картинки только с сайта или из ресурсов CRM", () => {
+  const { siteAccessories } = require("../src/services/visualize");
+  const { fileUrl } = require("../src/s3Config");
+  const site = { name: "Ваза", url: "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/vaza.webp" };
+  const own = { name: "Своя ограда", url: fileUrl("mockups/resources/00000000-0000-0000-0000-000000000000.png") };
+  assert.deepEqual(siteAccessories([site, own], 8), [site, own]);
+  assert.equal(siteAccessories([{ name: "x", url: fileUrl("mockups/journal/a.png") }], 8), null);
+  assert.equal(siteAccessories([{ name: "x", url: "https://evil.example/products/a.png" }], 8), null);
+});
+
+test("ресурсы: раздел картинок для ИИ-фото", async () => {
+  const { fileKey } = (await api.request("POST", "/mockup-drafts/upload-url", { token: manager, body: { fileName: "ograda.png", resource: true } })).body;
+  const added = await api.request("POST", "/mockup-drafts/resources", { token: manager, body: { kind: "ai", fileKey, name: "Ограда" } });
+  assert.equal(added.status, 200);
+  const list = (await api.request("GET", "/mockup-drafts/resources?kind=ai", { token: manager })).body.resources;
+  assert.ok(list.some((r) => r.id === added.body.resource.id));
+});
+
 test("ресурсы и свои памятники: общие для всех, удаляет автор, файл не удаляется вместе с фото и черновиком", async () => {
   const { fileKey, fileUrl } = (await api.request("POST", "/mockup-drafts/upload-url", { token: manager, body: { fileName: "steklo.png", resource: true } })).body;
   assert.match(fileKey, /^mockups\/resources\//);

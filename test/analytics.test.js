@@ -81,7 +81,7 @@ test("настройки: только владелец, мастер-промт
   assert.equal((await api.request("GET", "/owner/settings", { token: owner })).body.allowedChatIds, "123, -456");
 });
 
-test("расход ИИ: цена по токенам gpt-image-2", () => {
+test("расход ИИ: цена по токенам gpt-image-2.6", () => {
   assert.equal(costOf({ input_tokens_details: { text_tokens: 1000, image_tokens: 2000 }, output_tokens: 3000 }).toFixed(3), "0.111");
 });
 

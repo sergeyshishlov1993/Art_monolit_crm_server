@@ -89,8 +89,9 @@ router.delete("/prompts/:id", wrap(async (req, res) => {
   res.json({ message: "Фраза удалена" });
 }));
 
-// Загруженные картинки: ресурсы (part: стекло, плиты) и свои памятники (monument). Общие для всех, удалить может автор или владелец.
-const KINDS = ["part", "monument"];
+// Загруженные картинки: ресурсы (part: стекло, плиты), свои памятники (monument) и картинки для ИИ-фото (ai).
+// Общие для всех, удалить может автор или владелец.
+const KINDS = ["part", "monument", "ai"];
 const resourceJson = (r, req) => ({ id: r.id, name: r.name, url: fileUrl(r.fileKey), mine: r.userId === req.currentUser.id || req.currentUser.isOwner });
 
 router.get("/resources", wrap(async (req, res) => {

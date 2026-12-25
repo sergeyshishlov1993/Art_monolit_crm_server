@@ -1,5 +1,5 @@
 const { randomUUID } = require("crypto");
-const { s3 } = require("../s3Config");
+const { s3, fileUrl } = require("../s3Config");
 const { deleteFileFromS3 } = require("./photoService");
 const { getSetting } = require("./settings");
 const { models } = require("../models");
@@ -12,8 +12,8 @@ const VARIANT_COUNTS = [1, 2, 4];
 const JOB_TTL = 10 * 60 * 1000;
 const GENERATE_TIMEOUT = 8 * 60 * 1000; // 4 варианта рисуются дольше одного
 
-// Картинки аксессуаров — только из каталога сайта.
-const SITE_IMAGES = "https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/";
+// Картинки аксессуаров — из каталога сайта или загруженные в CRM ресурсы.
+const IMAGE_PREFIXES = ["https://crm-art-monolit-photos-bucket.s3.eu-north-1.amazonaws.com/products/", fileUrl("mockups/resources/")];
 
 // Мастер-промт (сцена, погода, размеры) — стандартный; владелец может заменить его в «Настройках».
 const BASE_PROMPT = [
@@ -58,7 +58,7 @@ const fromSite = async (url) => {
 // count — сколько вариантов за один запрос (OpenAI отдаёт до 10, мы разрешаем 1, 2 или 4).
 async function generate({ mockupKey, plotKey, accessories, prompt, count = 1 }) {
   const form = new FormData();
-  form.append("model", "gpt-image-2");
+  form.append("model", "gpt-image-2.6-sunburst"); // gpt-image-2 отключают 10.02.2027
   form.append("n", String(count));
   form.append("size", "1024x1536");
   form.append("quality", "medium");
@@ -79,7 +79,7 @@ async function generate({ mockupKey, plotKey, accessories, prompt, count = 1 }) 
   return { images: body.data.map((d) => `data:image/png;base64,${d.b64_json}`), usage: body.usage };
 }
 
-// Цены gpt-image-2, $ за 1M токенов (developers.openai.com/api/docs/pricing): текст на входе, картинки на входе, выход.
+// Цены gpt-image-2.6-sunburst, $ за 1M токенов (developers.openai.com/api/docs/pricing): текст на входе, картинки на входе, выход.
 const PRICE = { text: 5, image: 8, output: 30 };
 function costOf(usage = {}) {
   const { text_tokens = 0, image_tokens = 0 } = usage.input_tokens_details ?? {};
@@ -112,9 +112,10 @@ function startVisualization(input, userId) {
 
 const visualizationJob = (id) => jobs.get(id);
 
-// Аксессуары — только картинки каталога сайта: [{ name, url }]; иначе null.
+// Аксессуары — картинки каталога сайта или ресурсов CRM: [{ name, url }]; иначе null.
 const siteAccessories = (list, max) =>
-  (list ?? []) instanceof Array && (list ?? []).every((a) => typeof a?.name === "string" && String(a.url).startsWith(SITE_IMAGES))
+  (list ?? []) instanceof Array &&
+  (list ?? []).every((a) => typeof a?.name === "string" && IMAGE_PREFIXES.some((p) => String(a.url).startsWith(p)))
     ? (list ?? []).slice(0, max).map((a) => ({ name: a.name.slice(0, 100), url: String(a.url), ...(a.group === "landscaping" && { group: "landscaping" }) }))
     : null;
 
